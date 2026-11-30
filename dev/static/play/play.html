@@ -76,7 +76,13 @@
         <div id="emoteMenu" class="emote-menu" role="menu" aria-label="Emotes"></div>
         <span id="emoteCooldown" class="tool-note" aria-live="polite"></span>
       </div>
-      <span id="timebankDisplay" class="tool-note"></span>
+      <div id="timebank" class="timebank" hidden>
+        <div class="timebank-top">
+          <span id="timebankLabel">Time bank</span>
+          <strong id="timebankValue"></strong>
+        </div>
+        <div class="meter"><div id="timebankFill" class="meter-fill"></div></div>
+      </div>
       <button id="showHandBtn" type="button" class="bar-btn hide-when-disabled">Show hand</button>
       <button id="hideHandBtn" type="button" class="bar-btn hide-when-disabled">Hide hand</button>
     </section>

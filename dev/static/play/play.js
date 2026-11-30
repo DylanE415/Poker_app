@@ -13,7 +13,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const raiseUp = $('raiseUp'), raiseDown = $('raiseDown'), raiseAmtLabel = $('raiseAmtLabel'), raiseVerb = $('raiseVerb');
   const callAmtEl = $('callAmt'), queuedLabel = $('queuedLabel'), queuedValue = $('queuedValue');
   const emoteBtn = $('emoteBtn'), emoteMenu = $('emoteMenu'), emoteCooldownEl = $('emoteCooldown');
-  const timebankDisplayEl = $('timebankDisplay'), showHandBtn = $('showHandBtn'), hideHandBtn = $('hideHandBtn');
+  const timebankEl = $('timebank'), timebankLabel = $('timebankLabel'), timebankValue = $('timebankValue'), timebankFill = $('timebankFill');
+  const showHandBtn = $('showHandBtn'), hideHandBtn = $('hideHandBtn');
   const tableEl = $('table'), potBox = $('potBox'), potEl = $('pot'), boardEl = $('board');
   const seatsLayer = $('seatsLayer'), betsLayer = $('betsLayer');
   const showdownBanner = $('showdownBanner'), actionMsgEl = $('actionMsg');
@@ -70,13 +71,20 @@ document.addEventListener('DOMContentLoaded', () => {
     audioUnlocked = true;
     [chipSound, checkSound, audio67, dealSound].forEach(sound => {
       try {
+        sound.muted = true; // browsers need a first play from a tap; nobody should hear it
         const p = sound.play();
-        if (p?.then) p.then(() => { sound.pause(); sound.currentTime = 0; }).catch(() => {});
-      } catch {}
+        if (p?.then) p.then(() => {
+          if (!sound.muted) return; // a real sound has started in the meantime, leave it playing
+          sound.pause();
+          sound.currentTime = 0;
+          sound.muted = false;
+        }).catch(() => { sound.muted = false; });
+      } catch { sound.muted = false; }
     });
   }
-  ['click', 'touchstart', 'keydown'].forEach(ev => document.addEventListener(ev, unlockAudioOnce, { once: true, passive: true }));
-  function safePlay(sound) { try { sound.currentTime = 0; sound.play().catch(() => {}); } catch {} }
+  // touchend rather than touchstart: phones don't count the start of a touch as a tap
+  ['click', 'touchend', 'keydown'].forEach(ev => document.addEventListener(ev, unlockAudioOnce, { once: true, passive: true }));
+  function safePlay(sound) { try { sound.muted = false; sound.currentTime = 0; sound.play().catch(() => {}); } catch {} }
   function playEmoteAudio(path) {
     if (!path) return;
     try { new Audio(path).play().catch(() => {}); } catch {}
@@ -282,34 +290,47 @@ document.addEventListener('DOMContentLoaded', () => {
   }));
 
   // ===== countdown (base time, then time bank) =====
+  const BASE_MS = 30000, BANK_MS = 60000; // match timeLimitPerAction and the time bank in the server
   let rafId = 0;
 
   function stopCountdown() { if (rafId) cancelAnimationFrame(rafId); rafId = 0; }
 
-  function setTimer(pill, msLeft) {
-    const s = msLeft / 1000;
-    pill.classList.remove('timer-ok', 'timer-warn', 'timer-bad');
-    pill.classList.add(s <= 5 ? 'timer-bad' : s <= 10 ? 'timer-warn' : 'timer-ok');
-    pill.querySelector('.tval').textContent = (s >= 10 ? s.toFixed(0) : s.toFixed(1)) + 's';
+  function fmtSeconds(ms) {
+    const s = ms / 1000;
+    return (s >= 10 ? s.toFixed(0) : s.toFixed(1)) + 's';
+  }
+  function setBar(fill, msLeft, fullMs) {
+    fill.style.width = Math.min(100, Math.max(0, msLeft / fullMs * 100)) + '%';
   }
 
-  function startCountdown(deadlineMs, serverNowMs, timebankMs) {
+  // your time bank meter in the bottom bar
+  function setBankMeter(msLeft, inUse) {
+    timebankLabel.textContent = inUse ? 'Using time bank' : 'Time bank';
+    timebankValue.textContent = fmtSeconds(msLeft);
+    setBar(timebankFill, msLeft, BANK_MS);
+    timebankEl.classList.toggle('in-use', inUse);
+  }
+
+  // the bar under the player whose turn it is
+  function setTurnTimer(timer, msLeft, banking) {
+    const s = msLeft / 1000;
+    const level = banking ? 'timer-bank' : s <= 5 ? 'timer-bad' : s <= 10 ? 'timer-warn' : 'timer-ok';
+    timer.className = 'turn-timer ' + level;
+    setBar(timer.querySelector('.meter-fill'), msLeft, banking ? BANK_MS : BASE_MS);
+    timer.querySelector('.turn-text').textContent = (banking ? 'Bank ' : '') + fmtSeconds(msLeft);
+  }
+
+  function startCountdown(deadlineMs, serverNowMs, timebankMs, isMine) {
     stopCountdown();
     const skew = serverNowMs - Date.now();
     const tick = () => {
-      const base = document.querySelector('.seat.acting .base-timer');
-      if (!base) { rafId = 0; return; }
-      const bank = document.querySelector('.seat.acting .tb-timer');
+      const timer = document.querySelector('.seat.acting .turn-timer');
+      if (!timer) { rafId = 0; return; }
       const now = Date.now() + skew;
-      if (now <= deadlineMs || !bank) {
-        base.hidden = false;
-        setTimer(base, Math.max(0, deadlineMs - now));
-        if (bank) bank.hidden = true;
-      } else {
-        base.hidden = true;
-        bank.hidden = false;
-        setTimer(bank, Math.max(0, timebankMs - (now - deadlineMs)));
-      }
+      const banking = now > deadlineMs && timebankMs > 0;
+      const bankLeft = Math.max(0, timebankMs - Math.max(0, now - deadlineMs));
+      setTurnTimer(timer, banking ? bankLeft : Math.max(0, deadlineMs - now), banking);
+      if (isMine) setBankMeter(bankLeft, banking);
       rafId = requestAnimationFrame(tick);
     };
     tick();
@@ -443,6 +464,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showdownBanner.style.display = 'none';
     actionMsgEl.style.display = 'none';
     drawShowdownList([], new Set());
+    timebankEl.hidden = true;
     clearWinnings();
     myTurn = false;
     lastHeroWas67 = false;
@@ -614,19 +636,12 @@ document.addEventListener('DOMContentLoaded', () => {
       seat.querySelector('.plate').appendChild(badges);
 
       if (acting) {
-        const timers = el('div', 'timers');
-        const makeTimer = (className, label) => {
-          const pill = el('span', 'timer timer-ok ' + className, label);
-          pill.appendChild(el('span', 'tval'));
-          return pill;
-        };
-        timers.appendChild(makeTimer('base-timer', ''));
-        if (Number(p.timeBankUnixMs) > 0) {
-          const bank = makeTimer('tb-timer', 'Bank');
-          bank.hidden = true;
-          timers.appendChild(bank);
-        }
-        seat.appendChild(timers);
+        const timer = el('div', 'turn-timer timer-ok');
+        const track = el('div', 'meter');
+        track.appendChild(el('div', 'meter-fill'));
+        timer.appendChild(track);
+        timer.appendChild(el('div', 'turn-text'));
+        seat.appendChild(timer);
       } else if (p.sittingOut) {
         seat.appendChild(el('div', 'seat-note', 'sitting out'));
       } else if (folded) {
@@ -679,9 +694,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (myTurn || (hero && actionMsg !== prevActionMessage && actionMsg.startsWith(hero.name + ' '))) setQueuedDisplay('');
     prevActionMessage = actionMsg;
 
+    const bankMs = Number(hero?.timeBankUnixMs) || 0;
+    timebankEl.hidden = !handRunning || !hero?.inHand;
+    setBankMeter(bankMs, false);
+
     const deadlineMs = Number(hand.actionDeadlineUnixMs) || 0;
     const actor = players.find(p => p.name === actorName);
-    if (actor && deadlineMs > 0) startCountdown(deadlineMs, serverNowMs, Number(actor.timeBankUnixMs) || 0);
+    if (actor && deadlineMs > 0) startCountdown(deadlineMs, serverNowMs, Number(actor.timeBankUnixMs) || 0, actor.id === hero?.id);
     else stopCountdown();
 
     // betting controls
@@ -741,8 +760,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const showing = !!hero?.showingHand;
     showHandBtn.disabled = !handRunning || showing;
     hideHandBtn.disabled = !handRunning || !showing;
-    const bankMs = Number(hero?.timeBankUnixMs) || 0;
-    timebankDisplayEl.textContent = handRunning && bankMs > 0 ? `Time bank ${(bankMs / 1000).toFixed(0)}s` : '';
     updateEmoteCooldownUI(hero, serverNowMs);
 
     if (hero?.sittingOut) setMode('away');

@@ -51,6 +51,8 @@ Type a password and press Enter. Blank passwords are rejected, both here and at 
 Restart the server to load the new user.
 
 
+**To set up a new server or put the site online, see [DEPLOY.md](DEPLOY.md).**
+
 ## Build for the Raspberry Pi
 From the project root:
 
