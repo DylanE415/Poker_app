@@ -8,6 +8,7 @@ import (
 func (s *Server) handleRoutes() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.Handle("/tables", s.requireAuth(http.HandlerFunc(s.tablesHandler)))
 	mux.Handle("/join", s.requireAuth(http.HandlerFunc(s.joinHandler)))
 	mux.Handle("/leave", s.requireAuth(http.HandlerFunc(s.leaveHandler)))
 	mux.Handle("/players", s.requireAuth(http.HandlerFunc(s.playersHandler)))
@@ -21,9 +22,20 @@ func (s *Server) handleRoutes() http.Handler {
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
-			http.ServeFile(w, r, "./static/login.html")
+			http.ServeFile(w, r, "./static/login/login.html")
 		case http.MethodPost:
 			s.loginHandler(w, r)
+		default:
+			http.Error(w, "use GET or POST", http.StatusMethodNotAllowed)
+		}
+	})
+
+	mux.HandleFunc("/signup", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			http.ServeFile(w, r, "./static/signup/signup.html")
+		case http.MethodPost:
+			s.signupHandler(w, r)
 		default:
 			http.Error(w, "use GET or POST", http.StatusMethodNotAllowed)
 		}
@@ -34,7 +46,7 @@ func (s *Server) handleRoutes() http.Handler {
 			http.Error(w, "use GET", http.StatusMethodNotAllowed)
 			return
 		}
-		http.ServeFile(w, r, "./static/play.html")
+		http.ServeFile(w, r, "./static/play/play.html")
 	})))
 
 	mux.Handle("/ledger", s.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +54,7 @@ func (s *Server) handleRoutes() http.Handler {
 			http.Error(w, "use GET", http.StatusMethodNotAllowed)
 			return
 		}
-		http.ServeFile(w, r, "./static/ledger.html")
+		http.ServeFile(w, r, "./static/ledger/ledger.html")
 	})))
 
 	//for any URL starting with /static/, strip that prefix and serve the remaining path from the local ./static/ folder
@@ -59,10 +71,12 @@ func (s *Server) handleRoutes() http.Handler {
 /* === main === */
 func main() {
 	// load users
-	uByName, uByID, err := loadUsersJSON("users/users.json")
+	usersPath := "users/users.json"
+	uByName, uByID, err := loadUsersJSON(usersPath)
 	if err != nil {
 		log.Println("users/users.json not found, trying ../users/users.json")
-		uByName, uByID, err = loadUsersJSON("../users/users.json")
+		usersPath = "../users/users.json"
+		uByName, uByID, err = loadUsersJSON(usersPath)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -73,12 +87,14 @@ func main() {
 		room2:           newRoom(2, 30.0, 100.0, 0.5, "0.50/1 NL Hold'em"),
 		usersByUsername: uByName,
 		usersByID:       uByID, // <-- you use this in handlers; make sure it’s populated
+		usersPath:       usersPath,
 		sessions:        make(map[string]Session),
 		loginAttempts:   make(map[string]loginState),
 	}
 	s.initSessions()
 
 	go s.room1.run()
+	go s.room2.run()
 
 	// Same-origin setup: you can serve without CORS.
 	// If you *must* keep CORS, see the note below.

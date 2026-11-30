@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"sort"
 	"strconv"
@@ -9,6 +10,12 @@ import (
 	"sync"
 	"time"
 )
+
+// potWinner is how much of the pot a player won, so the table can show the chips going to them
+type potWinner struct {
+	Name   string  `json:"name"`
+	Amount float64 `json:"amount"`
+}
 
 type showDownHand struct {
 	PlayerName string
@@ -18,6 +25,7 @@ type Hand struct {
 	//all pointers to players
 	Room                 *Room
 	Players              []*Player
+	dealt                []*Player // everyone dealt in, including those who later fold
 	actionPlayerIndex    int
 	deck                 []Card
 	currentState         string // "pre-flop", "flop", "turn", "river", "showdown"
@@ -33,9 +41,11 @@ type Hand struct {
 	dealerName           string
 	skipToShowdown       bool
 	showDownHands        []showDownHand
+	winners              []potWinner
 	showDownMessage      string
 	currentActionMessage string
 	actionPlayerDeadline time.Time
+	leaveSignal          chan struct{} // wakes the hand when a player asks to leave
 	//for locking hand to prevent race conditions
 	lock sync.Mutex
 }
@@ -149,62 +159,110 @@ type SidePot struct {
 	Amount            float64
 }
 
+// buildSidePots splits the pot into layers, one for each amount a remaining player put in.
+// H.Players are the players still in the hand. H.dealt also includes those who folded,
+// whose chips count towards each layer but who can't win any of them.
+// A bet nobody matched ends up in a layer only the bettor can win, which returns it.
 func buildSidePots(H *Hand) []SidePot {
-	totalPot := H.pot
-	var sidePots []SidePot
-	potCommitmentAccountedFor := 0.0
-	//first sort players by pot commitment
-	players := make([]*Player, len(H.Players))
-	copy(players, H.Players)
-
+	contributors := H.dealt
+	if contributors == nil {
+		contributors = H.Players
+	}
+	live := make([]*Player, len(H.Players))
+	copy(live, H.Players)
 	// ascending order(lowest to highest)
-	sort.Slice(players, func(i, j int) bool {
-		return players[i].potCommitment < players[j].potCommitment
+	sort.SliceStable(live, func(i, j int) bool {
+		return live[i].potCommitment < live[j].potCommitment
 	})
 
-	//each side pot is the lowest pot commitment player and everyone else(then next side pot remove the lowest player and so on)
-	for i := range players {
-		newPot := SidePot{eligiblePlayerIDs: []string{players[i].ID}, Amount: players[i].potCommitment}
-		for j := i + 1; j < len(players); j++ {
-			newPot.eligiblePlayerIDs = append(newPot.eligiblePlayerIDs, players[j].ID)
+	var sidePots []SidePot
+	previous := 0.0
+	accounted := 0.0
+	for i, p := range live {
+		level := p.potCommitment
+		if level <= previous {
+			continue // same layer as the player before
 		}
-		newPot.Amount = (players[i].potCommitment - potCommitmentAccountedFor) * float64(len(newPot.eligiblePlayerIDs))
-		potCommitmentAccountedFor += players[i].potCommitment - potCommitmentAccountedFor
-		//if side pot amount is greater than total pot, reduce to total pot
-		if newPot.Amount > totalPot {
-			newPot.Amount = totalPot
+		amount := 0.0
+		for _, c := range contributors {
+			amount += math.Max(0, math.Min(c.potCommitment, level)-previous)
 		}
-		//if its the final pot and total pot is not 0, increase to total pot
-		if len(newPot.eligiblePlayerIDs) == 1 && totalPot != 0 {
-			newPot.Amount = totalPot
-		}
-		totalPot -= newPot.Amount
-		sidePots = append(sidePots, newPot)
+		amount = roundToNearestCent(amount)
 
+		newPot := SidePot{Amount: amount}
+		for _, eligible := range live[i:] {
+			newPot.eligiblePlayerIDs = append(newPot.eligiblePlayerIDs, eligible.ID)
+		}
+		sidePots = append(sidePots, newPot)
+		accounted += amount
+		previous = level
+	}
+
+	// anything left over (a folded player put in more than anyone remaining) goes in the last pot
+	if left := roundToNearestCent(H.pot - accounted); left != 0 && len(sidePots) > 0 {
+		last := &sidePots[len(sidePots)-1]
+		last.Amount = roundToNearestCent(last.Amount + left)
 	}
 	return sidePots
+}
 
+// splitCents divides an amount into n shares of whole cents that add up exactly.
+// Any odd cents go to the first shares.
+func splitCents(amount float64, n int) []float64 {
+	cents := int(math.Round(amount * 100))
+	shares := make([]float64, n)
+	for i := range shares {
+		share := cents / n
+		if i < cents%n {
+			share++
+		}
+		shares[i] = float64(share) / 100
+	}
+	return shares
+}
+
+// includes reports whether the player was dealt into this hand.
+// dealt never changes after newHand, so the room goroutine can safely read it.
+func (h *Hand) includes(p *Player) bool {
+	for _, d := range h.dealt {
+		if d == p {
+			return true
+		}
+	}
+	return false
 }
 
 func shouldEndHand(H *Hand) bool {
 	return len(H.Players) == 1 || H.pot == 0
 }
 
+// addWinnings adds to a player's total for this hand
+func (h *Hand) addWinnings(name string, amount float64) {
+	for i := range h.winners {
+		if h.winners[i].Name == name {
+			h.winners[i].Amount = roundToNearestCent(h.winners[i].Amount + amount)
+			return
+		}
+	}
+	h.winners = append(h.winners, potWinner{Name: name, Amount: amount})
+}
+
 // if hand ended before showdown(1 player left), award pot to winning player, send message
 func endHandEarly(H *Hand) {
 	winningPlayer := H.Players[0]
-	if isSevenTwoOff(winningPlayer) {
-		//change state to showdown because frontend needs that to display the message
-		H.currentState = "showdown"
-		H.showDownMessage = fmt.Sprintf("%s wins %s and gets 7 2 bounty", winningPlayer.Name, strconv.FormatFloat(H.pot, 'f', 2, 64))
-		time.Sleep(4 * time.Second)
-		H.collectSevenTwoBounty(H.Room, winningPlayer)
-		winningPlayer.Stack += H.pot
-		H.pot = 0
+	bounty := isSevenTwoOff(winningPlayer)
+	H.addWinnings(winningPlayer.Name, roundToNearestCent(H.pot))
+	message := fmt.Sprintf("%s wins %s", winningPlayer.Name, formatMoney(H.pot))
+	if bounty {
+		message += " and gets 7 2 bounty"
 	}
+	//change state to showdown because frontend needs that to display the message
 	H.currentState = "showdown"
-	H.showDownMessage = fmt.Sprintf("%s wins %s", winningPlayer.Name, strconv.FormatFloat(H.pot, 'f', 2, 64))
+	H.showDownMessage = message
 	time.Sleep(4 * time.Second)
+	if bounty {
+		H.collectSevenTwoBounty(H.Room, winningPlayer)
+	}
 	winningPlayer.Stack += H.pot
 	H.pot = 0
 }
@@ -244,6 +302,7 @@ func newHand(players []*Player, smallBlindPosition int, smallBlindSize float64, 
 
 	return &Hand{
 		Players:           players,
+		dealt:             append([]*Player(nil), players...), // a copy: folding edits Players in place
 		actionPlayerIndex: smallBlindPosition,
 		smallBlindIndex:   smallBlindPosition,
 		smallBlindName:    players[smallBlindPosition].Name,
@@ -258,6 +317,42 @@ func newHand(players []*Player, smallBlindPosition int, smallBlindSize float64, 
 		raiseAmount:       0,
 		skipToShowdown:    false,
 		Room:              r,
+		leaveSignal:       make(chan struct{}, 1),
+	}
+}
+
+// mustFold reports whether a player who has left should be folded now. Someone who is all in,
+// or who has matched an all in with nobody left to bet against, stays in until showdown.
+func mustFold(h *Hand, p *Player) bool {
+	if !p.leaving.Load() || p.Stack <= 0 {
+		return false
+	}
+	withChips := 0
+	for _, other := range h.Players {
+		if other.Stack > 0 {
+			withChips++
+		}
+	}
+	return p.currentBet < h.currentBet || withChips >= 2
+}
+
+// foldLeavers folds players who have left, without waiting for their turn
+func foldLeavers(h *Hand) {
+	for i := 0; i < len(h.Players) && len(h.Players) > 1; {
+		p := h.Players[i]
+		if !mustFold(h, p) {
+			i++
+			continue
+		}
+		wasNext := i == h.actionPlayerIndex
+		if !handleAction(h, Action{PlayerID: p.ID, Action: "fold"}) {
+			i++
+			continue
+		}
+		if wasNext {
+			// the player who moved into this seat is next
+			h.actionPlayerIndex = i % len(h.Players)
+		}
 	}
 }
 
@@ -280,6 +375,7 @@ func streetLoop(h *Hand) {
 		}
 	}
 	for {
+		foldLeavers(h)
 
 		//check if everyone called the blind, then set actions to either check/raise/fold for big blind
 		if h.currentBet == (h.smallBlindSize*2) && h.bigBlindName == h.Players[h.actionPlayerIndex].Name && h.Players[h.actionPlayerIndex].currentBet == h.smallBlindSize*2 {
@@ -325,6 +421,18 @@ func streetLoop(h *Hand) {
 					goto nextActor
 				}
 				// invalid -> keep waiting; timer continues
+
+			case <-h.leaveSignal:
+				if mustFold(h, cur) {
+					handleAction(h, Action{PlayerID: cur.ID, Action: "fold"})
+					timer.Stop()
+					goto nextActor
+				}
+				foldLeavers(h)
+				if len(h.Players) == 1 {
+					timer.Stop() // everyone else is gone, the hand is over
+					goto nextActor
+				}
 
 			case <-timer.C:
 				// Timeout -> default move for THIS
@@ -514,71 +622,53 @@ func (h *Hand) run() {
 
 	//for each side pot
 	showdownmessage := ""
-	for i := range SidePots {
-		currentPot := SidePots[i]
-		// get playerands with only the ids that can win the side pot(for i=0 its all players)
-		if i == 0 {
-			print("first side pot is:", currentPot.Amount, "\n")
-			winningHands := getShowdownBestHand(playerHands)
-			if len(winningHands) > 1 {
-				println("chopping")
-				showdownmessage += "chopping with " + strconv.Itoa(len(winningHands)) + " players \n"
-				for i := range winningHands {
-					tmpIndex := FindPlayerIndex(h, winningHands[i].playerId)
-					//can win the amount they committed divided by the number of players(but they are chopping)
-					amountCanWin := currentPot.Amount / float64(len(winningHands))
-					h.Players[tmpIndex].Stack += amountCanWin
-					h.pot -= amountCanWin
-					showdownmessage += h.Players[tmpIndex].Name + " wins " + strconv.FormatFloat(amountCanWin, 'f', -1, 64) + " with " + string(winningHands[i].hand.Type)
-					println(showdownmessage)
-
-				}
-			} else {
-				tmpIndex := FindPlayerIndex(h, winningHands[0].playerId)
-				amountCanWin := currentPot.Amount
-				h.Players[tmpIndex].Stack += amountCanWin
-				h.pot -= amountCanWin
-				showdownmessage += h.Players[tmpIndex].Name + " wins " + strconv.FormatFloat(amountCanWin, 'f', -1, 64) + " with " + string(winningHands[0].hand.Type)
-				println(showdownmessage)
-				if isSevenTwoOff(h.Players[tmpIndex]) {
-					h.collectSevenTwoBounty(h.Room, h.Players[tmpIndex])
-					showdownmessage += h.Players[tmpIndex].Name + " collected 7 2 bounty"
-				}
+	bountyCollected := false
+	for i, currentPot := range SidePots {
+		// only the players who put enough in can win this pot
+		eligibleHands := make([]playerHand, 0, len(playerHands))
+		for _, ph := range playerHands {
+			if contains(currentPot.eligiblePlayerIDs, ph.playerId) {
+				eligibleHands = append(eligibleHands, ph)
 			}
-		} else {
-			print("side pot is:", currentPot.Amount, "\n")
-			//if the player id is not in the side pot they can't win(remove them from playerhands)
-			tmpPlayerHands := make([]playerHand, 0, len(playerHands))
-			for j := range playerHands {
-				if contains(currentPot.eligiblePlayerIDs, playerHands[j].playerId) {
-					tmpPlayerHands = append(tmpPlayerHands, playerHands[j])
+		}
+		winningHands := getShowdownBestHand(eligibleHands)
+		if len(winningHands) == 0 {
+			continue
+		}
+		print("pot ", i+1, " is:", currentPot.Amount, "\n")
+		if i == 0 && len(winningHands) > 1 {
+			showdownmessage += "chopping with " + strconv.Itoa(len(winningHands)) + " players \n"
+		}
 
-				}
+		// split in whole cents so no money is created or lost
+		shares := splitCents(currentPot.Amount, len(winningHands))
+		for w, winning := range winningHands {
+			winner := h.Players[FindPlayerIndex(h, winning.playerId)]
+			winner.Stack = roundToNearestCent(winner.Stack + shares[w])
+			if len(currentPot.eligiblePlayerIDs) > 1 || len(h.Players) == 1 {
+				h.addWinnings(winner.Name, shares[w])
 			}
-			winningHands := getShowdownBestHand(tmpPlayerHands)
-			if len(winningHands) > 1 {
-				println("chopping")
-				for i := range winningHands {
-					println("player ", winningHands[i].playerId, " wins with ", winningHands[i].hand.Type)
-					tmpIndex := FindPlayerIndex(h, winningHands[i].playerId)
-					//can win the amount they committed divided by the number of players(but they are chopping)
-					amountCanWin := currentPot.Amount / float64(len(winningHands))
-					h.Players[tmpIndex].Stack += amountCanWin
-					h.pot -= amountCanWin
+			h.pot -= shares[w]
+			println(winner.Name, "wins", formatMoney(shares[w]), "with", string(winning.hand.Type))
+			if i == 0 {
+				if w > 0 {
+					showdownmessage += "\n"
 				}
-			} else {
-				println("player ", winningHands[0].playerId, " wins with ", winningHands[0].hand.Type)
-				tmpIndex := FindPlayerIndex(h, winningHands[0].playerId)
-				amountCanWin := currentPot.Amount
-				h.Players[tmpIndex].Stack += amountCanWin
-				h.pot -= amountCanWin
-				if isSevenTwoOff(h.Players[tmpIndex]) {
-					h.collectSevenTwoBounty(h.Room, h.Players[tmpIndex])
-				}
+				showdownmessage += winner.Name + " wins " + formatMoney(shares[w]) + " with " + string(winning.hand.Type)
 			}
 		}
 
+		// the bounty is paid once, for winning a contested pot outright (not for getting back an unmatched bet)
+		if !bountyCollected && len(winningHands) == 1 && len(currentPot.eligiblePlayerIDs) > 1 {
+			winner := h.Players[FindPlayerIndex(h, winningHands[0].playerId)]
+			if isSevenTwoOff(winner) {
+				h.collectSevenTwoBounty(h.Room, winner)
+				bountyCollected = true
+				showdownmessage += "\n" + winner.Name + " collected 7 2 bounty"
+			}
+		}
 	}
+	h.pot = roundToNearestCent(h.pot) // clear floating point leftovers
 
 	//if only 1 player dont show hand unless it is 7 2 off
 	if len(showdownhands) <= 1 {

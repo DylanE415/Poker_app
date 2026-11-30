@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Poker — Table</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <link rel="icon" href="/static/favicon.png" type="image/png" />
+  <link rel="stylesheet" href="/static/play/play.css" />
+</head>
+<!-- data-mode is set by play.js: picker, lobby, away (sitting out), waiting or playing -->
+<body data-mode="picker">
+  <header class="topbar">
+    <div class="topbar-side">
+      <button id="tablesBtn" type="button" class="bar-btn at-table">← Tables</button>
+      <strong id="tableName" class="table-name">Poker</strong>
+      <span id="status" class="status">connecting</span>
+    </div>
+    <div class="topbar-side">
+      <button id="sitOutBtn" type="button" class="bar-btn seated-only">Sit out</button>
+      <button id="leaveBtn" type="button" class="bar-btn seated-only">Leave</button>
+      <button id="ledgerBtn" type="button" class="bar-btn">Ledger</button>
+      <button id="logoutBtn" type="button" class="bar-btn">Log out</button>
+    </div>
+  </header>
+
+  <!-- first screen: choose a table -->
+  <section class="picker">
+    <h1>Choose a table</h1>
+    <div id="tableList" class="table-list"><p>Loading tables…</p></div>
+  </section>
+
+  <main class="stage">
+    <div id="table" class="table">
+      <div class="rail" aria-hidden="true"><div class="felt"></div></div>
+
+      <div class="center">
+        <div id="potBox" class="pot">Pot <strong id="pot">0.00</strong></div>
+        <div id="board" class="board"></div>
+        <div class="below">
+          <div id="showdownBanner" class="banner"></div>
+          <div id="showdownList" class="showdown-list"></div>
+          <div id="actionMsg" class="action-msg"></div>
+        </div>
+      </div>
+
+      <div id="betsLayer"></div>
+      <div id="seatsLayer"></div>
+      <div id="winLayer"></div>
+    </div>
+    <div id="serverMsg" class="toast" role="status" aria-live="polite"></div>
+  </main>
+
+  <footer class="dock">
+    <!-- not at the table yet -->
+    <section class="panel panel-lobby">
+      <div id="roster" class="roster" aria-live="polite"></div>
+      <div class="join-row">
+        <label class="buyin">Buy-in <small id="buyinRange"></small>
+          <input id="stack" type="number" inputmode="decimal" step="1" value="40" />
+        </label>
+        <button id="joinBtn" type="button" class="btn btn-primary">Join table</button>
+      </div>
+    </section>
+
+    <!-- at the table but sitting out -->
+    <section class="panel panel-away">
+      <p>You're sitting out.</p>
+      <button id="sitInBtn" type="button" class="btn btn-primary">Sit in</button>
+    </section>
+
+    <!-- extras, available whenever you're seated -->
+    <section class="tools seated-only">
+      <div class="emote-wrap">
+        <button id="emoteBtn" type="button" class="bar-btn" aria-haspopup="menu" aria-expanded="false">Emote</button>
+        <div id="emoteMenu" class="emote-menu" role="menu" aria-label="Emotes"></div>
+        <span id="emoteCooldown" class="tool-note" aria-live="polite"></span>
+      </div>
+      <div id="timebank" class="timebank" hidden>
+        <div class="timebank-top">
+          <span id="timebankLabel">Time bank</span>
+          <strong id="timebankValue"></strong>
+        </div>
+        <div class="meter"><div id="timebankFill" class="meter-fill"></div></div>
+      </div>
+      <button id="showHandBtn" type="button" class="bar-btn hide-when-disabled">Show hand</button>
+      <button id="hideHandBtn" type="button" class="bar-btn hide-when-disabled">Hide hand</button>
+    </section>
+
+    <section class="panel panel-waiting">
+      <p>Waiting for the next hand…</p>
+    </section>
+
+    <!-- your hand -->
+    <section class="panel panel-playing">
+      <div id="queuedLabel" class="queued">
+        <span>Queued: <strong id="queuedValue"></strong></span>
+        <button id="clearBtn" type="button" class="bar-btn">Clear</button>
+      </div>
+
+      <div id="raiseControls" class="raise-controls">
+        <div class="presets">
+          <button type="button" data-preset="min">Min</button>
+          <button type="button" data-preset="a" id="presetA">2x</button>
+          <button type="button" data-preset="b" id="presetB">3x</button>
+          <button type="button" data-preset="max">All in</button>
+        </div>
+        <div class="sizing">
+          <button type="button" id="raiseDown" class="step" aria-label="Lower raise">−</button>
+          <input id="raiseSlider" type="range" min="0" max="100" step="any" value="0" aria-label="Raise size" />
+          <button type="button" id="raiseUp" class="step" aria-label="Higher raise">+</button>
+          <input id="raiseAmt" class="amount" type="number" inputmode="decimal" step="0.25" min="0" value="0" aria-label="Raise to" />
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="foldBtn" type="button" class="btn btn-fold">Fold</button>
+        <button id="checkBtn" type="button" class="btn btn-call">Check</button>
+        <button id="callBtn" type="button" class="btn btn-call">Call <span id="callAmt">0.00</span></button>
+        <button id="raiseBtn" type="button" class="btn btn-raise"><span id="raiseVerb">Raise to</span> <span id="raiseAmtLabel">0.00</span></button>
+      </div>
+    </section>
+  </footer>
+
+  <audio id="chipSound"  src="/static/sounds/poker_chip_drop.mp3" preload="auto"></audio>
+  <audio id="checkSound" src="/static/sounds/check.mp3" preload="auto"></audio>
+  <audio id="audio67"    src="/static/sounds/67.mp3" preload="auto"></audio>
+  <audio id="dealSound"  src="/static/sounds/deal_card.mp3" preload="auto"></audio>
+
+  <script src="/static/play/play.js"></script>
+</body>
+</html>

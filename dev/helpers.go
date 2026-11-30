@@ -107,6 +107,11 @@ func FindPlayerIndex(H *Hand, id string) int {
 	return -1
 }
 
+// formatMoney is how amounts are written in table messages
+func formatMoney(n float64) string {
+	return strconv.FormatFloat(n, 'f', 2, 64)
+}
+
 // move dcimal over 2 and round
 func roundToNearestCent(n float64) float64 {
 	return math.Round(n*100) / 100

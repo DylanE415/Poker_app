@@ -1,9 +1,21 @@
 package main
 
 import (
-	"strconv"
 	"time"
 )
+
+// roundHand keeps every amount to whole cents. Adding and subtracting decimals leaves tiny
+// errors, which could show up in messages or leave an all in player with a sliver of a chip.
+func roundHand(H *Hand) {
+	H.pot = roundToNearestCent(H.pot)
+	H.currentBet = roundToNearestCent(H.currentBet)
+	H.raiseAmount = roundToNearestCent(H.raiseAmount)
+	for _, p := range H.Players {
+		p.Stack = roundToNearestCent(p.Stack)
+		p.currentBet = roundToNearestCent(p.currentBet)
+		p.potCommitment = roundToNearestCent(p.potCommitment)
+	}
+}
 
 // take action from channel and do it (mutates H via pointer), returns if action was valid
 func handleAction(H *Hand, action Action) bool {
@@ -12,6 +24,7 @@ func handleAction(H *Hand, action Action) bool {
 		print("invalid action\n")
 		return false
 	}
+	defer roundHand(H)
 	//round float to nearest cent
 	action.Amount = roundToNearestCent(action.Amount)
 
@@ -30,7 +43,7 @@ func handleAction(H *Hand, action Action) bool {
 			p.currentBet = amt
 			H.pot += amt
 			p.Stack = 0
-			H.currentActionMessage = p.Name + " went all in for " + strconv.FormatFloat(amt, 'f', -1, 64)
+			H.currentActionMessage = p.Name + " went all in for " + formatMoney(amt)
 			p.potCommitment += amt
 			H.raiseAmount = H.smallBlindSize
 			H.currentBet = amt
@@ -48,32 +61,26 @@ func handleAction(H *Hand, action Action) bool {
 	case "big_blind":
 		p := H.Players[H.actionPlayerIndex]
 		if p.Stack <= 2*H.smallBlindSize {
-			//if less than the small blind
-			if p.Stack < H.currentBet {
-				p.currentBet = p.Stack
-				H.pot += p.Stack
-				p.Stack = 0
-				H.currentActionMessage = p.Name + " went all in for " + strconv.FormatFloat(p.Stack, 'f', -1, 64)
-				p.potCommitment += p.Stack
-				return true
-				//else amt was bigger than sb but smaller than bb
-			} else {
-				p.currentBet = p.Stack
-				H.pot += p.Stack
-				p.Stack = 0
-				H.currentActionMessage = p.Name + " went all in for " + strconv.FormatFloat(p.Stack, 'f', -1, 64)
-				p.potCommitment += p.Stack
-				H.currentBet = p.Stack
+			// record the amount before emptying the stack
+			amt := p.Stack
+			p.currentBet = amt
+			H.pot += amt
+			p.potCommitment += amt
+			p.Stack = 0
+			H.currentActionMessage = p.Name + " went all in for " + formatMoney(amt)
+			// the bet to call only moves if this is at least what is already bet
+			if amt >= H.currentBet {
+				H.currentBet = amt
 				H.raiseAmount = H.smallBlindSize
-				return true
 			}
+			return true
 		}
 		amt := H.smallBlindSize * 2
 		p.currentBet = amt
 		H.pot += amt
 		p.Stack -= amt
 		p.potCommitment += amt
-		H.raiseAmount = 0.25
+		H.raiseAmount = H.smallBlindSize
 		H.currentBet = amt
 		H.currentActionMessage = p.Name + " and " + H.smallBlindName + " posted the blinds"
 		return true
@@ -82,7 +89,7 @@ func handleAction(H *Hand, action Action) bool {
 		p := H.Players[H.actionPlayerIndex]
 
 		// how much do I have to put in just to call right now?
-		toCall := H.currentBet - p.currentBet
+		toCall := roundToNearestCent(H.currentBet - p.currentBet)
 		if toCall < 0 {
 			toCall = 0
 		}
@@ -97,7 +104,7 @@ func handleAction(H *Hand, action Action) bool {
 			H.pot += contrib
 
 			p.canAct = false
-			H.currentActionMessage = p.Name + " called all in for " + strconv.FormatFloat(contrib, 'f', -1, 64)
+			H.currentActionMessage = p.Name + " called all in for " + formatMoney(contrib)
 			println(p.Name, "called all in for", contrib)
 			time.Sleep(actionDelayMS * time.Millisecond)
 			return true
@@ -110,7 +117,7 @@ func handleAction(H *Hand, action Action) bool {
 		}
 
 		// How many chips I have LEFT AFTER calling
-		canRaiseWith := p.Stack - toCall
+		canRaiseWith := roundToNearestCent(p.Stack - toCall)
 
 		// If I can't afford the raise I'm asking for -> short all-in.
 		// We now treat this as "raise all-in" and MOVE the line (reopen action).
@@ -158,11 +165,11 @@ func handleAction(H *Hand, action Action) bool {
 		// Message: distinguish between “all in” vs normal raise
 		if desiredRaise == canRaiseWith {
 			// short (or exact) all-in raise that moved the line
-			H.currentActionMessage = p.Name + " went all in for " + strconv.FormatFloat(totalToPut, 'f', 2, 64)
+			H.currentActionMessage = p.Name + " went all in for " + formatMoney(totalToPut)
 			p.Stack = 0
 			println(p.Name, "went all in for", totalToPut)
 		} else {
-			H.currentActionMessage = p.Name + " raised the current bet by " + strconv.FormatFloat(desiredRaise, 'f', 2, 64)
+			H.currentActionMessage = p.Name + " raised the current bet by " + formatMoney(desiredRaise)
 			println(p.Name, "raised the current bet by", desiredRaise)
 		}
 
@@ -170,7 +177,7 @@ func handleAction(H *Hand, action Action) bool {
 		return true
 	case "call":
 		// amount needed to call is what the most recent raiser bet(current bet in hand) - what the player has in front of them
-		amountToCall := H.currentBet - H.Players[H.actionPlayerIndex].currentBet
+		amountToCall := roundToNearestCent(H.currentBet - H.Players[H.actionPlayerIndex].currentBet)
 		if amountToCall > H.Players[H.actionPlayerIndex].Stack {
 			amountToCall = H.Players[H.actionPlayerIndex].Stack
 		}
