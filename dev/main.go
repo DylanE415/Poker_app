@@ -8,6 +8,7 @@ import (
 func (s *Server) handleRoutes() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.Handle("/tables", s.requireAuth(http.HandlerFunc(s.tablesHandler)))
 	mux.Handle("/join", s.requireAuth(http.HandlerFunc(s.joinHandler)))
 	mux.Handle("/leave", s.requireAuth(http.HandlerFunc(s.leaveHandler)))
 	mux.Handle("/players", s.requireAuth(http.HandlerFunc(s.playersHandler)))
@@ -93,6 +94,7 @@ func main() {
 	s.initSessions()
 
 	go s.room1.run()
+	go s.room2.run()
 
 	// Same-origin setup: you can serve without CORS.
 	// If you *must* keep CORS, see the note below.

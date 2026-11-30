@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -194,6 +195,10 @@ func (s *Server) leaveHandler(w http.ResponseWriter, req *http.Request) {
 	//now we awaiteither the reply or a timeout
 	select {
 	case err := <-reply:
+		if errors.Is(err, errLeaveAfterHand) {
+			w.WriteHeader(http.StatusAccepted) // will leave when the hand finishes
+			return
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

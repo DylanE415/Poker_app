@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -19,6 +20,8 @@ type Command struct {
 	stateReply chan roomState
 	actionAmt  float64
 }
+
+const maxPlayers = 9
 
 type Room struct {
 	id                 int
@@ -50,6 +53,7 @@ type playerState struct {
 	EmoteEndsUnixMs int64   `json:"emoteEndsUnixMs,omitempty"`
 	NextEmoteAt     int64   `json:"nextEmoteAt,omitempty"`
 	ShowingHand     bool    `json:"showingHand"`
+	InHand          bool    `json:"inHand"` // holding cards in the running hand
 }
 
 type handState struct {
@@ -62,6 +66,7 @@ type handState struct {
 	Street                  string         `json:"street"`
 	ShowDownMessage         string         `json:"showDownMessage"`
 	ShowDownHands           []showDownHand `json:"showDownHands"`
+	Winners                 []potWinner    `json:"winners"`
 	CurrentActionMessage    string         `json:"currentActionMessage"`
 	SmallBlindName          string         `json:"smallBlindName"`
 	BigBlindName            string         `json:"bigBlindName"`
@@ -113,13 +118,13 @@ func FindPlayerIndexInRoom(r *Room, id string) int {
 
 var ledgerMu sync.Mutex
 
-func updateLedger(playerName string, playerID string, currentStack float64, buyIn float64) {
+// updateLedger adds the change since the last save (currentStack - savedStack) to the player's running total
+func updateLedger(playerName string, playerID string, currentStack float64, savedStack float64) error {
 	// make sure no other goroutine is writing
 	ledgerMu.Lock()
 	defer ledgerMu.Unlock()
 	// pick a path that exists
 	path := "./static/ledger.json"
-	fmt.Println("updateLedger: writing to", path)
 	if _, err := os.Stat(path); err != nil {
 		if _, err2 := os.Stat("../static/ledger.json"); err2 == nil {
 			path = "../static/ledger.json"
@@ -135,8 +140,15 @@ func updateLedger(playerName string, playerID string, currentStack float64, buyI
 		Ledger []entry `json:"ledger"`
 	}
 
-	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
-		_ = json.Unmarshal(b, &doc)
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(b) > 0 {
+		// don't overwrite a file we can't read, it holds everyone's totals
+		if err := json.Unmarshal(b, &doc); err != nil {
+			return fmt.Errorf("decode %s: %w", path, err)
+		}
 	}
 	if doc.Ledger == nil {
 		doc.Ledger = []entry{}
@@ -150,35 +162,92 @@ func updateLedger(playerName string, playerID string, currentStack float64, buyI
 			break
 		}
 	}
-
-	if idx >= 0 {
-		// round to nearest cent
-		doc.Ledger[idx].NetProfit = currentStack - buyIn
-	} else {
-		// new entry: initialize buy_in = currentStack so net starts at 0
-		doc.Ledger = append(doc.Ledger, entry{
-			ID:        playerID,
-			Name:      playerName,
-			NetProfit: currentStack - buyIn,
-		})
+	if idx < 0 {
+		doc.Ledger = append(doc.Ledger, entry{ID: playerID, Name: playerName})
+		idx = len(doc.Ledger) - 1
 	}
+	change := roundToNearestCent(currentStack - savedStack)
+	doc.Ledger[idx].NetProfit = roundToNearestCent(doc.Ledger[idx].NetProfit + change)
 
-	if out, err := json.MarshalIndent(doc, "", "  "); err == nil {
-		_ = os.WriteFile(path, out, 0o644)
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
 	}
+	// write to a temp file first so a crash can't leave the ledger half written
+	if err := os.WriteFile(path+".tmp", out, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
 
+// saveToLedger records anything the player has won or lost since the last save
+func saveToLedger(p *Player) {
+	p.Stack = roundToNearestCent(p.Stack)
+	if err := updateLedger(p.Name, p.ID, p.Stack, p.savedStack); err != nil {
+		// savedStack is left alone so the next save includes this change
+		fmt.Println("ledger save failed for", p.Name, ":", err)
+		return
+	}
+	p.savedStack = p.Stack
+}
+
+var errLeaveAfterHand = errors.New("leaving after this hand")
+
+// requestLeave removes a player now, or after the hand if they were dealt into the running one.
+// Their chips can still change until it finishes. Returns true if leaving is delayed.
+func (r *Room) requestLeave(id string) bool {
+	p := getPlayerFromID(id, r.players)
+	if p == nil {
+		return false
+	}
+	if r.currentHand == nil || !r.currentHand.includes(p) {
+		r.leavePlayerByID(id)
+		return false
+	}
+	p.leaving.Store(true)
+	p.sittingOut = true
+	// tell the hand now, so the others aren't left waiting
+	select {
+	case r.currentHand.leaveSignal <- struct{}{}:
+	default: // a signal is already waiting, and the hand checks every player
+	}
+	return true
+}
+
+// leavePlayerByID saves and removes a player who isn't in a running hand
 func (r *Room) leavePlayerByID(id string) {
 	for i, p := range r.players {
 		if p.ID == id {
-			// auto-fold if they’re in a hand
-			enqueueLatestAction(p.pendingAction, Action{PlayerID: p.ID, Action: "fold", Amount: 0})
 			//update ledger
-			updateLedger(p.Name, p.ID, p.Stack, p.buyIn)
+			saveToLedger(p)
 			// players = all payers before i + all players after i
-			r.players = append(r.players[:i], r.players[i+1:]...)
+			// (a new slice, so loops over the old one aren't disturbed)
+			r.players = append(r.players[:i:i], r.players[i+1:]...)
 			delete(r.sitOutSince, id)
 			return
+		}
+	}
+}
+
+// finishHand saves everyone's results and removes players who left during the hand
+func (r *Room) finishHand() {
+	if r.currentHand == nil {
+		return
+	}
+	r.previousHand = r.currentHand
+	r.currentHand = nil
+	for _, p := range r.players {
+		saveToLedger(p)
+		// nobody keeps cards between hands
+		p.Hand = nil
+		p.currentBet = 0
+		p.folded = false
+		p.ShowCards = false
+	}
+	for _, p := range r.players {
+		if p.leaving.Load() {
+			r.leavePlayerByID(p.ID)
+			print(p.Name, " left room\n")
 		}
 	}
 }
@@ -186,11 +255,6 @@ func (r *Room) leavePlayerByID(id string) {
 // assumes: type Room struct { currentHand *Hand; previousHand *Hand; players []Player; smallBlindPosition int }
 
 func (r *Room) startNextHandIfReady() {
-	// if an old hand exists and is over, archive it
-	if r.currentHand != nil && r.currentHand.currentState == "over" {
-		r.previousHand = r.currentHand
-		r.currentHand = nil
-	}
 	// if a hand is still running, don't start a new one
 	if r.currentHand != nil {
 		return
@@ -235,7 +299,6 @@ func (r *Room) startNextHandIfReady() {
 	// run the hand as a go routine
 	go func(h *Hand) {
 		h.run()
-		h.currentState = "over"
 		// notify the room that this hand finished (dont need a value just anything)
 		select {
 		case r.handDone <- struct{}{}:
@@ -281,7 +344,7 @@ func (r *Room) run() {
 					break
 				}
 				// if room is full
-				if len(r.players) >= 9 {
+				if len(r.players) >= maxPlayers {
 					//send bad reply to client
 					safeReply(cmd.reply, fmt.Errorf("join failed: room is full"))
 					break
@@ -296,17 +359,24 @@ func (r *Room) run() {
 					safeReply(cmd.reply, nil)
 				} else {
 					//send bad reply to client
-					safeReply(cmd.reply, fmt.Errorf("join failed: player already in room"))
+					if getPlayerFromID(cmd.PlayerID, r.players).leaving.Load() {
+						safeReply(cmd.reply, fmt.Errorf("join failed: you are still leaving, try again after this hand"))
+					} else {
+						safeReply(cmd.reply, fmt.Errorf("join failed: player already in room"))
+					}
 				}
 			case "leave":
 				//see if player is in room
 				id := cmd.PlayerID
 				//if player is in room
 				if r.hasPlayer(id) {
-					r.leavePlayerByID(id)
-					//send good reply to client
-					print(cmd.PlayerName, " left room\n")
-					safeReply(cmd.reply, nil)
+					if r.requestLeave(id) {
+						safeReply(cmd.reply, errLeaveAfterHand)
+					} else {
+						//send good reply to client
+						print(cmd.PlayerName, " left room\n")
+						safeReply(cmd.reply, nil)
+					}
 				} else {
 					//send bad reply to client
 					safeReply(cmd.reply, fmt.Errorf("player not in room"))
@@ -317,6 +387,10 @@ func (r *Room) run() {
 				if player == nil {
 					//send bad reply to client
 					safeReply(cmd.reply, fmt.Errorf("player not in room"))
+					break
+				}
+				if player.leaving.Load() {
+					safeReply(cmd.reply, fmt.Errorf("you are leaving after this hand"))
 					break
 				}
 				if player.Stack <= 0 {
@@ -469,6 +543,7 @@ func (r *Room) run() {
 						TimeBankUnixMs: pl.timebank.Milliseconds(),
 						CurrentBet:     pl.currentBet,
 						Folded:         pl.folded,
+						InHand:         h != nil && h.includes(pl) && !pl.folded,
 					}
 					if pl.ID == cmd.PlayerID {
 						ps.Hand = pl.Hand
@@ -524,6 +599,7 @@ func (r *Room) run() {
 						Street:                  h.currentState,
 						ShowDownMessage:         h.showDownMessage,
 						ShowDownHands:           h.showDownHands,
+						Winners:                 h.winners,
 						CurrentActionMessage:    h.currentActionMessage,
 						SmallBlindName:          h.smallBlindName,
 						BigBlindName:            h.bigBlindName,
@@ -545,10 +621,7 @@ func (r *Room) run() {
 
 		case <-r.handDone:
 			// hand finished; try to start the next one right away
-			if r.currentHand != nil {
-				r.previousHand = r.currentHand
-				r.currentHand = nil
-			}
+			r.finishHand()
 			r.startNextHandIfReady()
 
 		case <-ticker.C:
@@ -569,7 +642,7 @@ func (r *Room) run() {
 				}
 				//auto kick if they sat out for 5 minutes
 				if now.Sub(started) > 5*time.Minute {
-					r.leavePlayerByID(p.ID)
+					r.requestLeave(p.ID)
 					print("auto kick\n")
 
 				}

@@ -1,7 +1,22 @@
 document.addEventListener('DOMContentLoaded', () => {
   const $ = (id) => document.getElementById(id);
-  const statusEl = $('status'), whoEl = $('who');
-  const serverMsgEl = $('serverMsg');
+
+  const statusEl = $('status'), serverMsgEl = $('serverMsg');
+  const stackInp = $('stack'), rosterEl = $('roster'), buyinRange = $('buyinRange');
+  const tablesBtn = $('tablesBtn'), tableNameEl = $('tableName'), tableList = $('tableList');
+  const presetA = $('presetA'), presetB = $('presetB');
+  const showdownList = $('showdownList'), winLayer = $('winLayer');
+  const joinBtn = $('joinBtn'), leaveBtn = $('leaveBtn'), sitInBtn = $('sitInBtn'), sitOutBtn = $('sitOutBtn');
+  const ledgerBtn = $('ledgerBtn'), logoutBtn = $('logoutBtn');
+  const foldBtn = $('foldBtn'), checkBtn = $('checkBtn'), callBtn = $('callBtn'), raiseBtn = $('raiseBtn'), clearBtn = $('clearBtn');
+  const raiseControls = $('raiseControls'), raiseSlider = $('raiseSlider'), raiseAmt = $('raiseAmt');
+  const raiseUp = $('raiseUp'), raiseDown = $('raiseDown'), raiseAmtLabel = $('raiseAmtLabel'), raiseVerb = $('raiseVerb');
+  const callAmtEl = $('callAmt'), queuedLabel = $('queuedLabel'), queuedValue = $('queuedValue');
+  const emoteBtn = $('emoteBtn'), emoteMenu = $('emoteMenu'), emoteCooldownEl = $('emoteCooldown');
+  const timebankDisplayEl = $('timebankDisplay'), showHandBtn = $('showHandBtn'), hideHandBtn = $('hideHandBtn');
+  const tableEl = $('table'), potBox = $('potBox'), potEl = $('pot'), boardEl = $('board');
+  const seatsLayer = $('seatsLayer'), betsLayer = $('betsLayer');
+  const showdownBanner = $('showdownBanner'), actionMsgEl = $('actionMsg');
 
   const EMOTES = [
     { type: 'angle', label: 'Angle' },
@@ -11,921 +26,690 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let currentQueued = '';
   let lastHandCurrentBet = 0;
-  let lastMinRaiseAdd    = 0;
+  let lastPot = 0;
+  let lastCallAmt = 0;
   let lastHeroWas67 = false;
   let lastBoardLen = 0;
+  let prevActionMessage = '';
+  let myTurn = false;
+  let useMultiples = true; // whether the middle raise buttons are 2x/3x or pot sizes
+  let winKey = '';
+
+  // the chosen table comes from the address (#table-1), so a refresh stays on it
+  let tables = [];
+  let currentTableId = '';
+  const currentTable = () => tables.find(t => String(t.id) === currentTableId);
 
   // the raise amount the player picked, kept until the street or hand changes
   let raiseChosen = false;
   let lastRaiseHandKey = '';
-
   let currentRaiseMin = 0;
-  let currentRaiseMax = 100;
+  let currentRaiseMax = 0;
 
+  // ===== messages =====
+  let toastTimer = null;
   function showMsg(text, type = '') {
+    clearTimeout(toastTimer);
     serverMsgEl.textContent = text;
-    serverMsgEl.className = 'server-message' + (type ? ' ' + type : '') + (text ? ' show' : '');
+    serverMsgEl.className = 'toast' + (type ? ' ' + type : '') + (text ? ' show' : '');
+    if (text) toastTimer = setTimeout(() => { serverMsgEl.className = 'toast'; }, type === 'err' ? 5000 : 2500);
   }
+  function setStatus(text, type = '') {
+    statusEl.textContent = text;
+    statusEl.className = 'status' + (type ? ' ' + type : '');
+  }
+  // which controls are on screen: lobby, away, waiting or playing
+  function setMode(mode) { document.body.dataset.mode = mode; }
 
-  const chipSound = $('chipSound');
-  const checkSound = $('checkSound');
-  const audio67 = $('audio67');
-  const dealSound = $('dealSound');
+  // ===== sounds =====
+  const chipSound = $('chipSound'), checkSound = $('checkSound'), audio67 = $('audio67'), dealSound = $('dealSound');
 
   let audioUnlocked = false;
   function unlockAudioOnce() {
-    if (audioUnlocked) return; audioUnlocked = true;
-    try {
-      const p1 = chipSound.play(); if (p1?.then) p1.then(()=>{ chipSound.pause(); chipSound.currentTime = 0; }).catch(()=>{});
-      const p2 = checkSound.play(); if (p2?.then) p2.then(()=>{ checkSound.pause(); checkSound.currentTime = 0; }).catch(()=>{});
-      const p3 = audio67.play(); if (p3?.then) p3.then(()=>{ audio67.pause(); audio67.currentTime = 0; }).catch(()=>{});
-      const p4 = dealSound.play(); if (p4?.then) p4.then(()=>{ dealSound.pause(); dealSound.currentTime = 0; }).catch(()=>{});
-    } catch {}
+    if (audioUnlocked) return;
+    audioUnlocked = true;
+    [chipSound, checkSound, audio67, dealSound].forEach(sound => {
+      try {
+        const p = sound.play();
+        if (p?.then) p.then(() => { sound.pause(); sound.currentTime = 0; }).catch(() => {});
+      } catch {}
+    });
   }
-  ['click','touchstart','keydown'].forEach(ev => document.addEventListener(ev, unlockAudioOnce, { once:true, passive:true }));
-  function safePlayChip(){ try{ chipSound.currentTime=0; chipSound.play().catch(()=>{});}catch{} }
-  function safePlayCheck(){ try{ checkSound.currentTime=0; checkSound.play().catch(()=>{});}catch{} }
-  function safePlay67(){ try{ audio67.currentTime=0; audio67.play().catch(()=>{});}catch{} }
-  function safePlayDeal(){ try{ dealSound.currentTime=0; dealSound.play().catch(()=>{});}catch{} }
-
-  function playEmoteAudio(path){
+  ['click', 'touchstart', 'keydown'].forEach(ev => document.addEventListener(ev, unlockAudioOnce, { once: true, passive: true }));
+  function safePlay(sound) { try { sound.currentTime = 0; sound.play().catch(() => {}); } catch {} }
+  function playEmoteAudio(path) {
     if (!path) return;
-    try { new Audio(path).play().catch(()=>{}); } catch {}
+    try { new Audio(path).play().catch(() => {}); } catch {}
   }
 
-  let myName = '';
-  (async function loadMe(){
-    try {
-      const res = await fetch('/me', { credentials: 'include' });
-      if (res.status === 401) { location.href = '/login'; return; }
-      if (!res.ok) return;
-      const me = await res.json();
-      myName = String(me?.username || '').trim();
-      whoEl.textContent = myName ? `Signed in as ${myName}` : '';
-    } catch {}
-  })();
-
-  async function doFetch(url, opts) { return await fetch(url, Object.assign({ credentials:'include' }, opts||{})); }
+  // ===== server calls =====
+  function doFetch(url, opts) { return fetch(url, Object.assign({ credentials: 'include' }, opts || {})); }
+  function post(url, body) {
+    return doFetch(url, body === undefined
+      ? { method: 'POST' }
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  }
+  const q = encodeURIComponent;
   const api = {
-    async join(room, stack) {
-      const jsonTry = await doFetch(`/join?room=${encodeURIComponent(room)}`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ stack: Number(stack)||0 })
-      });
-      if (jsonTry.ok || jsonTry.status === 401) return jsonTry;
-      const formTry = await doFetch(`/join?room=${encodeURIComponent(room)}`, {
-        method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body: new URLSearchParams({ stack: String(Number(stack)||0) }).toString()
-      });
-      if (formTry.ok || formTry.status === 401) return formTry;
-      return await doFetch(`/join?room=${encodeURIComponent(room)}&stack=${encodeURIComponent(Number(stack)||0)}`);
-    },
-    async leave(room) { return await doFetch(`/leave?room=${encodeURIComponent(room)}`, { method:'POST' }); },
-    async state(room) { return await doFetch(`/state?room=${encodeURIComponent(room)}`, { method:'GET' }); },
-    async action(room, action, amount=0) {
-      return await doFetch(`/action?room=${encodeURIComponent(room)}`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ action, amount: Number(amount)||0 })
-      });
-    },
-    async emote(room, emoteType) {
-      return await doFetch(`/emote?room=${encodeURIComponent(room)}`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ emoteType })
-      });
-    },
-    async sit(room, sitIn) { 
-      return await doFetch(`/sitInOrOut?room=${encodeURIComponent(room)}&sitIn=${sitIn}`, { method:'POST' }); 
-    },
-    async showHand(room, show) {
-      const params = new URLSearchParams({
-        room: room,
-        showHand: String(!!show),
-      });
-      return await doFetch(`/showHand?${params.toString()}`, { method:'POST' });
-    },
-    async players(room) { return await doFetch(`/players?room=${encodeURIComponent(room)}`, { method:'GET' }); },
-    async logout(){ location.href='/login'; }
+    tables: () => doFetch('/tables'),
+    join: (room, stack) => post(`/join?room=${q(room)}`, { stack: Number(stack) || 0 }),
+    leave: (room) => post(`/leave?room=${q(room)}`),
+    state: (room) => doFetch(`/state?room=${q(room)}`),
+    players: (room) => doFetch(`/players?room=${q(room)}`),
+    action: (room, action, amount = 0) => post(`/action?room=${q(room)}`, { action, amount: Number(amount) || 0 }),
+    emote: (room, emoteType) => post(`/emote?room=${q(room)}`, { emoteType }),
+    sit: (room, sitIn) => post(`/sitInOrOut?room=${q(room)}&sitIn=${sitIn}`),
+    showHand: (room, show) => post(`/showHand?room=${q(room)}&showHand=${!!show}`),
   };
 
-  const roomSel = $('room'), stackInp = $('stack'),
-        joinBtn = $('joinBtn'), leaveBtn = $('leaveBtn'),
-        sitInBtn = $('sitInBtn'), sitOutBtn = $('sitOutBtn'),
-        checkBtn = $('checkBtn'), callBtn = $('callBtn'), raiseBtn = $('raiseBtn'),
-        raiseAmt = $('raiseAmt'), foldBtn = $('foldBtn'), clearBtn = $('clearBtn'),
-        ledgerBtn = $('ledgerBtn'), raiseSlider = $('raiseSlider'),
-        raiseAmtLabel = $('raiseAmtLabel'), callAmtEl = $('callAmt'),
-        raiseUp = $('raiseUp'), raiseDown = $('raiseDown'),
-        emoteBtn = $('emoteBtn'), emoteMenu = $('emoteMenu'),
-        emoteCooldownEl = $('emoteCooldown'),
-        timebankDisplayEl = $('timebankDisplay'),
-        showHandBtn = $('showHandBtn'), hideHandBtn = $('hideHandBtn');
-  const queuedLabel = $('queuedLabel'), queuedValue = $('queuedValue');
-  const rosterEl = $('roster');
-  roomSel.addEventListener('change', () => pollState.now());
+  // sends a request from a button, handles errors, and refreshes the table
+  async function request(what, send, onOk) {
+    try {
+      const res = await send();
+      if (res.status === 401) { location.href = '/login'; return; }
+      if (!res.ok) { showMsg(`${what} failed: ${(await res.text()).trim() || res.status}`, 'err'); return; }
+      onOk?.(res);
+      pollState.soon();
+    } catch (e) { showMsg(`${what} error: ${e?.message || e}`, 'err'); }
+  }
 
-  $('logoutBtn').addEventListener('click', api.logout);
-  function pulse(el){ if(!el) return; el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); setTimeout(()=>el.classList.remove('pulse'), 180); }
-  function setQueuedDisplay(text){
+  function pulse(el) { if (!el) return; el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
+
+  function setQueuedDisplay(text) {
     currentQueued = text || '';
-    queuedValue.textContent = text || '—';
-    queuedLabel.style.display='inline';
+    queuedValue.textContent = currentQueued;
+    queuedLabel.classList.toggle('show', !!currentQueued);
   }
 
-  function buildEmoteMenu(){
-    emoteMenu.innerHTML = '';
-    for (const e of EMOTES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'emote-item';
-      btn.setAttribute('role', 'menuitem');
-      btn.dataset.emoteType = e.type;
-      btn.textContent = e.label;
-      btn.addEventListener('click', async (ev) => {
-        ev.stopPropagation();
-        if (emoteBtn.disabled) return;
-        const room = roomSel.value;
-        try {
-          emoteBtn.disabled = true;
-          emoteBtn.title = 'Sending emote...';
-          const res = await api.emote(room, e.type);
-          if (res.status === 401) { location.href='/login'; return; }
-          if (!res.ok) {
-            const txt = (await res.text()).trim();
-            showMsg(`Emote failed: ${res.status} ${txt}`, 'err');
-          } else {
-            showMsg('Emote sent!', 'ok');
-            pollState.soon();
-          }
-        } catch (err) {
-          showMsg(`Emote error: ${err?.message||err}`, 'err');
-        } finally {
-          closeEmoteMenu();
-          emoteBtn.disabled = false;
-          emoteBtn.title = 'Send an emote';
-        }
-      });
-      emoteMenu.appendChild(btn);
-    }
-  }
-  function openEmoteMenu(){
+  // ===== table buttons =====
+  logoutBtn.addEventListener('click', () => { location.href = '/login'; });
+  ledgerBtn.addEventListener('click', () => { location.href = '/ledger'; });
+  tablesBtn.addEventListener('click', () => { location.hash = ''; });
+
+  joinBtn.addEventListener('click', () => {
+    pulse(joinBtn);
+    request('Join', () => api.join(currentTableId, stackInp.value), () => {
+      showMsg('Joined the table. Press "Sit in" to play.', 'ok');
+      setQueuedDisplay('');
+    });
+  });
+  leaveBtn.addEventListener('click', () => {
+    pulse(leaveBtn);
+    request('Leave', () => api.leave(currentTableId), (res) => {
+      setQueuedDisplay('');
+      showMsg(res.status === 202 ? 'You will leave when this hand finishes' : 'You left the table', 'ok');
+    });
+  });
+  sitInBtn.addEventListener('click', () => {
+    pulse(sitInBtn);
+    request('Sit in', () => api.sit(currentTableId, true), () => showMsg('Sat in', 'ok'));
+  });
+  sitOutBtn.addEventListener('click', () => {
+    pulse(sitOutBtn);
+    request('Sit out', () => api.sit(currentTableId, false), () => { setQueuedDisplay(''); showMsg('Sat out', 'ok'); });
+  });
+  showHandBtn.addEventListener('click', () => {
+    showHandBtn.disabled = true;
+    request('Show hand', () => api.showHand(currentTableId, true), () => showMsg('You are now showing your hand', 'ok'));
+  });
+  hideHandBtn.addEventListener('click', () => {
+    hideHandBtn.disabled = true;
+    request('Hide hand', () => api.showHand(currentTableId, false), () => showMsg('Your hand is hidden', 'ok'));
+  });
+
+  // ===== emotes =====
+  function openEmoteMenu() {
     if (emoteBtn.disabled) return;
     emoteMenu.classList.add('open');
     emoteBtn.setAttribute('aria-expanded', 'true');
   }
-  function closeEmoteMenu(){
+  function closeEmoteMenu() {
     emoteMenu.classList.remove('open');
     emoteBtn.setAttribute('aria-expanded', 'false');
   }
+  EMOTES.forEach(e => {
+    const btn = el('button', 'emote-item', e.label);
+    btn.type = 'button';
+    btn.setAttribute('role', 'menuitem');
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeEmoteMenu();
+      request('Emote', () => api.emote(currentTableId, e.type), () => showMsg('Emote sent!', 'ok'));
+    });
+    emoteMenu.appendChild(btn);
+  });
   emoteBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     if (emoteMenu.classList.contains('open')) closeEmoteMenu();
     else openEmoteMenu();
   });
   document.addEventListener('click', (e) => {
-    if (!emoteMenu.contains(e.target) && e.target !== emoteBtn) {
-      closeEmoteMenu();
-    }
+    if (!emoteMenu.contains(e.target) && e.target !== emoteBtn) closeEmoteMenu();
   });
-  buildEmoteMenu();
 
-  // Show / Hide Hand buttons
-  if (showHandBtn && hideHandBtn) {
-    hideHandBtn.disabled = true; // start hidden
-    showHandBtn.addEventListener('click', async () => {
-      const room = roomSel.value;
-      try {
-        pulse(showHandBtn);
-        showHandBtn.disabled = true;
-        hideHandBtn.disabled = true;
-        const res = await api.showHand(room, true);
-        if (res.status === 401) { location.href = '/login'; return; }
-        if (!res.ok) {
-          const txt = (await res.text()).trim();
-          showMsg(`Show hand failed: ${res.status} ${txt}`, 'err');
-          return;
-        }
-        showMsg('You are now showing your hand', 'ok');
-        pollState.soon();
-      } catch (e) {
-        showMsg(`Show hand error: ${e.message}`, 'err');
-      }
-    });
-
-    hideHandBtn.addEventListener('click', async () => {
-      const room = roomSel.value;
-      try {
-        pulse(hideHandBtn);
-        showHandBtn.disabled = true;
-        hideHandBtn.disabled = true;
-        const res = await api.showHand(room, false);
-        if (res.status === 401) { location.href = '/login'; return; }
-        if (!res.ok) {
-          const txt = (await res.text()).trim();
-          showMsg(`Hide hand failed: ${res.status} ${txt}`, 'err');
-          return;
-        }
-        showMsg('You are now hiding your hand', 'ok');
-        pollState.soon();
-      } catch (e) {
-        showMsg(`Hide hand error: ${e.message}`, 'err');
-      }
-    });
+  function updateEmoteCooldownUI(hero, serverNowMs) {
+    const left = Math.max(0, (Number(hero?.nextEmoteAt) || 0) - serverNowMs) / 1000;
+    emoteBtn.disabled = left > 0;
+    emoteCooldownEl.textContent = left > 0 ? `${Math.ceil(left)}s` : '';
+    if (left > 0) closeEmoteMenu();
   }
 
-  // Join / leave / sit handlers
-  joinBtn.addEventListener('click', async () => {
-    pulse(joinBtn);
-    const room = roomSel.value, stack = stackInp.value;
-    try {
-      statusEl.textContent='joining…'; statusEl.className='pill';
-      const res = await api.join(room, stack);
-      if (res.status === 401) { location.href='/login'; return; }
-      if (!res.ok) {
-        const errTxt = (await res.text()).trim();
-        showMsg(`Join failed: ${res.status} ${errTxt}`, 'err');
-        statusEl.textContent='join failed'; statusEl.className='pill err';
-        return;
-      }
-      showMsg(`Joined room ${room}`, 'ok');
-      setQueuedDisplay('');
-      statusEl.textContent='joined'; statusEl.className='pill ok';
-      pollState.now();
-    } catch (e) { showMsg(`Join error: ${e?.message||e}`, 'err'); statusEl.textContent='join error'; statusEl.className='pill err'; }
+  // ===== betting =====
+  async function doAction(act, amt = 0, raiseTo = null) {
+    const buttons = { check: checkBtn, call: callBtn, raise: raiseBtn, fold: foldBtn, clear: clearBtn };
+    // an action on your turn happens straight away, so there's nothing queued to show
+    const onMyTurn = myTurn;
+    const queue = (text) => setQueuedDisplay(onMyTurn ? '' : text);
+    pulse(buttons[act]);
+    await request('Action', () => api.action(currentTableId, act, amt), () => {
+      if (act === 'raise') { queue(`Raise to ${raiseTo.toFixed(2)}`); safePlay(chipSound); }
+      else if (act === 'call') { queue('Call'); safePlay(chipSound); }
+      else if (act === 'check') { queue('Check'); safePlay(checkSound); }
+      else if (act === 'fold') { queue('Fold'); }
+      else if (act === 'clear') { setQueuedDisplay(''); showMsg('Cleared action', 'ok'); }
+    });
+  }
+  checkBtn.addEventListener('click', () => doAction('check'));
+  callBtn.addEventListener('click', () => doAction('call', Number(callAmtEl.dataset.val) || 0));
+  foldBtn.addEventListener('click', () => doAction('fold'));
+  clearBtn.addEventListener('click', () => doAction('clear'));
+  raiseBtn.addEventListener('click', () => {
+    const raiseTo = Number(raiseAmt.value) || 0;
+    // the server wants the amount on top of a call
+    doAction('raise', Math.max(0, raiseTo - lastHandCurrentBet), raiseTo);
   });
 
-  leaveBtn.addEventListener('click', async () => {
-    pulse(leaveBtn);
-    const room = roomSel.value;
-    try {
-      const res = await api.leave(room);
-      if (res.status === 401) { location.href='/login'; return; }
-      if (!res.ok) { showMsg(`Leave failed: ${res.status} ${(await res.text())||''}`, 'err'); return; }
-      showMsg(`Left room ${room}`, 'ok');
-      renderState(null);
-      setQueuedDisplay('');
-      statusEl.textContent='left'; statusEl.className='pill';
-    } catch (e) { showMsg(`Leave error: ${e.message}`, 'err'); }
-  });
-
-  sitInBtn.addEventListener('click', async () => {
-    pulse(sitInBtn);
-    const room = roomSel.value;
-    try {
-      const res = await api.sit(room, true);
-      if (res.status === 401) { location.href='/login'; return; }
-      if (!res.ok) { showMsg(`Sit in failed: ${res.status} ${(await res.text())||''}`, 'err'); return; }
-      showMsg('Sat in', 'ok'); pollState.soon();
-    } catch (e) { showMsg(`Sit in error: ${e.message}`, 'err'); }
-  });
-
-  sitOutBtn.addEventListener('click', async () => {
-    pulse(sitOutBtn);
-    const room = roomSel.value;
-    try {
-      const res = await api.sit(room, false);
-      if (res.status === 401) { location.href='/login'; return; }
-      if (!res.ok) { showMsg(`Sit out failed: ${res.status} ${(await res.text())||''}`, 'err'); return; }
-      showMsg('Sat out', 'ok'); pollState.soon();
-    } catch (e) { showMsg(`Sit out error: ${e.message}`, 'err'); }
-  });
-
+  // the slider is curved so small bets are easier to pick
   function sliderToAmount(sliderVal) {
     const t = Math.min(1, Math.max(0, sliderVal / 100));
-    const eased = t * t;
-    return currentRaiseMin + (currentRaiseMax - currentRaiseMin) * eased;
+    return currentRaiseMin + (currentRaiseMax - currentRaiseMin) * t * t;
   }
   function amountToSlider(amount) {
     if (currentRaiseMax <= currentRaiseMin) return 0;
     const norm = (amount - currentRaiseMin) / (currentRaiseMax - currentRaiseMin);
-    const clamped = Math.min(1, Math.max(0, norm));
-    const t = Math.sqrt(clamped);
-    return t * 100;
+    return Math.sqrt(Math.min(1, Math.max(0, norm))) * 100;
   }
 
-  async function doActionWithQueued(act, amt=0, displayAmt=null) {
-    const room = roomSel.value;
-    const btnMap = { check: checkBtn, call: callBtn, raise: raiseBtn, fold: foldBtn, clear: clearBtn };
-    pulse(btnMap[act]);
-    try {
-      const res = await api.action(room, act, amt);
-      if (res.status === 401) { location.href='/login'; return; }
-      if (!res.ok) { showMsg(`Action failed: ${res.status} ${(await res.text())||''}`, 'err'); return; }
-
-      if (act === 'raise') {
-        const shown = displayAmt != null ? displayAmt : amt;
-        setQueuedDisplay(`Raise to ${shown.toFixed(2)}`);
-        showMsg(`Action: raise to ${shown.toFixed(2)}`, 'ok');
-        safePlayChip();
-      }
-      else if (act === 'call') { setQueuedDisplay('Call'); showMsg('Action: call', 'ok'); safePlayChip(); }
-      else if (act === 'check') { setQueuedDisplay('Check'); showMsg('Action: check', 'ok'); safePlayCheck(); }
-      else if (act === 'fold') { setQueuedDisplay('Fold'); showMsg('Action: fold', 'ok'); }
-      else if (act === 'clear') { setQueuedDisplay(''); showMsg('Cleared action', 'ok'); }
-
-      pollState.soon();
-    } catch (e) { showMsg(`Action error: ${e.message}`, 'err'); }
+  function clampRaise(v) { return Math.max(currentRaiseMin, Math.min(currentRaiseMax, v)); }
+  function labelRaise(amount) {
+    const allIn = currentRaiseMax > 0 && amount >= currentRaiseMax - 1e-9;
+    raiseVerb.textContent = allIn ? 'All in' : lastHandCurrentBet > 0 ? 'Raise to' : 'Bet';
+    raiseAmtLabel.textContent = amount.toFixed(2);
+  }
+  // update the box, button label and slider together
+  function setRaise(amount) {
+    raiseAmt.value = amount.toFixed(2);
+    raiseSlider.value = amountToSlider(amount);
+    labelRaise(amount);
+  }
+  function chooseRaise(amount) { raiseChosen = true; setRaise(clampRaise(amount)); }
+  // while typing, update the label and slider but leave the text alone
+  function previewRaise() {
+    const amount = clampRaise(Number(raiseAmt.value) || 0);
+    raiseSlider.value = amountToSlider(amount);
+    labelRaise(amount);
+  }
+  // when typing is finished, apply the limits and tidy the text
+  function commitRaise() {
+    // nothing picked (empty box, or a new street started while it had focus): use the minimum
+    if (raiseAmt.value === '' || !raiseChosen) { raiseChosen = false; setRaise(currentRaiseMin); }
+    else chooseRaise(Number(raiseAmt.value));
   }
 
-  checkBtn.addEventListener('click', () => doActionWithQueued('check'));
-  callBtn.addEventListener('click', () => {
-    const amt = Number(callAmtEl.dataset.val)||0;
-    doActionWithQueued('call', amt);
-  });
-  raiseBtn.addEventListener('click', () => {
-    const raiseTo = Number(raiseAmt.value) || 0;
-    let handBet = Number(lastHandCurrentBet) || 0;
-    if (handBet === 0) {
-      const minAdd = Number(lastMinRaiseAdd) || 0;
-      if (currentRaiseMin > 0) {
-        const inferred = currentRaiseMin - minAdd;
-        if (inferred >= 0) handBet = inferred;
-      }
-    }
-    let sendAmt = raiseTo - handBet;
-    if (sendAmt < 0) sendAmt = 0;
-    doActionWithQueued('raise', sendAmt, raiseTo);
-  });
-  foldBtn.addEventListener('click', () => doActionWithQueued('fold'));
-  clearBtn.addEventListener('click', () => doActionWithQueued('clear'));
-  ledgerBtn.addEventListener('click', () => { location.href = '/ledger'; });
+  raiseSlider.addEventListener('input', () => chooseRaise(sliderToAmount(Number(raiseSlider.value) || 0)));
+  raiseAmt.addEventListener('input', () => { raiseChosen = raiseAmt.value !== ''; previewRaise(); });
+  raiseAmt.addEventListener('change', commitRaise);
+  raiseAmt.addEventListener('blur', commitRaise);
+  raiseAmt.addEventListener('focus', () => raiseAmt.select()); // typing replaces the old amount
+  raiseAmt.addEventListener('keydown', (e) => { if (e.key === 'Enter') raiseAmt.blur(); });
 
-  // ===== Dual countdown (base + timebank) =====
-  let rafId = 0, baseDeadlineMsGlobal = 0, skewMsGlobal = 0, tbMsGlobal = 0;
+  const step = () => currentTable()?.smallBlind || 0.25;
+  const currentRaise = () => Number(raiseAmt.value) || currentRaiseMin;
+  raiseUp.addEventListener('click', () => chooseRaise(currentRaise() + step()));
+  raiseDown.addEventListener('click', () => chooseRaise(currentRaise() - step()));
 
-  function getTimerEls(){
-    const basePill = document.querySelector('.seat.acting .base-timer');
-    const baseVal  = basePill ? basePill.querySelector('.tval') : null;
-    const tbPill   = basePill ? document.querySelector('.seat.acting .tb-timer') : null;
-    const tbVal    = tbPill ? tbPill.querySelector('.tval') : null;
-    return { basePill, baseVal, tbPill, tbVal };
+  // before the flop, or when facing a bet or raise, the middle buttons are multiples of that bet
+  // (the big blind if nobody has raised preflop). Otherwise they are pot sizes.
+  function presetAmount(preset) {
+    if (preset === 'min') return currentRaiseMin;
+    if (preset === 'max') return currentRaiseMax;
+    if (useMultiples) return (preset === 'a' ? 2 : 3) * Math.max(lastHandCurrentBet, currentTable()?.bigBlind || 0.5);
+    const fraction = preset === 'a' ? 0.5 : 1;
+    return lastHandCurrentBet + fraction * (lastPot + lastCallAmt);
+  }
+  document.querySelectorAll('[data-preset]').forEach(btn => btn.addEventListener('click', () => {
+    chooseRaise(Math.round(presetAmount(btn.dataset.preset) * 100) / 100);
+  }));
+
+  // ===== countdown (base time, then time bank) =====
+  let rafId = 0;
+
+  function stopCountdown() { if (rafId) cancelAnimationFrame(rafId); rafId = 0; }
+
+  function setTimer(pill, msLeft) {
+    const s = msLeft / 1000;
+    pill.classList.remove('timer-ok', 'timer-warn', 'timer-bad');
+    pill.classList.add(s <= 5 ? 'timer-bad' : s <= 10 ? 'timer-warn' : 'timer-ok');
+    pill.querySelector('.tval').textContent = (s >= 10 ? s.toFixed(0) : s.toFixed(1)) + 's';
   }
 
-  function setTimerClasses(pill, msLeft){
-    if (!pill) return;
-    pill.classList.remove('timer-ok','timer-warn','timer-bad');
-    const s = msLeft/1000;
-    if (s <= 5) pill.classList.add('timer-bad');
-    else if (s <= 10) pill.classList.add('timer-warn');
-    else pill.classList.add('timer-ok');
-  }
-
-  function startCountdown(baseDeadlineMs, serverNowMs, timebankMs){
-    baseDeadlineMsGlobal = Number(baseDeadlineMs)||0;
-    tbMsGlobal = Math.max(0, Number(timebankMs)||0);
-    skewMsGlobal = Number(serverNowMs||0) - Date.now();
-    if (rafId) cancelAnimationFrame(rafId);
-
-    const { basePill, baseVal } = getTimerEls();
-    if (!baseDeadlineMsGlobal || !basePill || !baseVal) return;
-
+  function startCountdown(deadlineMs, serverNowMs, timebankMs) {
+    stopCountdown();
+    const skew = serverNowMs - Date.now();
     const tick = () => {
-      const els = getTimerEls();
-      if (!els.basePill || !els.baseVal) { cancelAnimationFrame(rafId); rafId=0; return; }
-
-      const nowMs = Date.now() + skewMsGlobal;
-
-      if (nowMs <= baseDeadlineMsGlobal) {
-        const remaining = Math.max(0, baseDeadlineMsGlobal - nowMs);
-        const secs = remaining / 1000;
-        els.baseVal.textContent = secs >= 10 ? secs.toFixed(0)+'s' : secs.toFixed(1)+'s';
-        setTimerClasses(els.basePill, remaining);
-        if (els.tbPill) els.tbPill.style.display = 'none';
+      const base = document.querySelector('.seat.acting .base-timer');
+      if (!base) { rafId = 0; return; }
+      const bank = document.querySelector('.seat.acting .tb-timer');
+      const now = Date.now() + skew;
+      if (now <= deadlineMs || !bank) {
+        base.hidden = false;
+        setTimer(base, Math.max(0, deadlineMs - now));
+        if (bank) bank.hidden = true;
       } else {
-        if (tbMsGlobal > 0 && els.tbPill && els.tbVal) {
-          const overMs = nowMs - baseDeadlineMsGlobal;
-          const leftMs = Math.max(0, tbMsGlobal - overMs);
-          els.basePill.style.display = 'none';
-          if (leftMs > 0) {
-            els.tbPill.style.display = 'inline-flex';
-            const secs = leftMs / 1000;
-            els.tbVal.textContent = secs >= 10 ? secs.toFixed(0)+'s' : secs.toFixed(1)+'s';
-            setTimerClasses(els.tbPill, leftMs);
-          } else {
-            els.tbPill.style.display = 'none';
-            cancelAnimationFrame(rafId); rafId=0;
-            return;
-          }
-        } else {
-          els.baseVal.textContent = '0.0s';
-          setTimerClasses(els.basePill, 0);
-          cancelAnimationFrame(rafId); rafId=0;
-          return;
-        }
+        base.hidden = true;
+        bank.hidden = false;
+        setTimer(bank, Math.max(0, timebankMs - (now - deadlineMs)));
       }
-
       rafId = requestAnimationFrame(tick);
     };
     tick();
   }
 
-  function stopCountdown(){ if (rafId) cancelAnimationFrame(rafId); rafId = 0; }
-
-  const SEAT_RX = 46, SEAT_RY = 38, BET_RX=31, BET_RY=26;
-  function heroPolar(){ return Math.PI/2; }
-  function otherPolars(n){ if(!n) return []; const step=2*Math.PI/(n+1); return Array.from({length:n},(_,k)=>Math.PI/2+(k+1)*step); }
-  function ellipseXY(theta, rx, ry){ const cx=50, cy=50; return { x: cx + rx*Math.cos(theta), y: cy + ry*Math.sin(theta) }; }
-
-  const potEl = $('pot'), boardEl = $('board'), seatsLayer = $('seatsLayer'), betsLayer = $('betsLayer'), myHandEl = $('myHand');
-  const showdownBanner = $('showdownBanner'), showdownList = $('showdownList'), actionMsgEl = $('actionMsg');
-
-  const lastEmoteKeyByName = new Map();
-  const emoteHoldUntilByName = new Map();
-
-  function secondsLeft(nextAtMs, serverNowMs){
-    if (!Number.isFinite(nextAtMs) || nextAtMs <= 0) return 0;
-    const left = Math.max(0, nextAtMs - serverNowMs);
-    return left / 1000;
-  }
-  function formatSecs(secs){
-    if (secs >= 10) return `${Math.ceil(secs)}s`;
-    if (secs >= 1) return `${secs.toFixed(1)}s`;
-    return `${(secs*1000|0)}ms`;
-  }
-  function updateEmoteCooldownUI(hero, handServerNowMs){
-    const nextAt = Number(hero?.nextEmoteAt ?? hero?.NextEmoteAt ?? 0);
-    let nowMs = Number(handServerNowMs);
-    if (!Number.isFinite(nowMs) || nowMs <= 0) nowMs = Date.now();
-    const secs = secondsLeft(nextAt, nowMs);
-
-    if (secs > 0) {
-      emoteCooldownEl.textContent = `Cooldown: ${formatSecs(secs)}`;
-      emoteBtn.disabled = true;
-      emoteBtn.title = `Cooldown ${formatSecs(secs)}`;
-      closeEmoteMenu();
-      emoteMenu.querySelectorAll('.emote-item').forEach(b => b.setAttribute('disabled',''));
-    } else {
-      emoteCooldownEl.textContent = 'Ready';
-      emoteBtn.disabled = false;
-      emoteBtn.title = 'Send an emote';
-      emoteMenu.querySelectorAll('.emote-item').forEach(b => b.removeAttribute('disabled'));
-    }
+  // ===== drawing =====
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
   }
 
-  function fmtMoney(v){ const n=Number(v); return Number.isFinite(n)?n.toFixed(2):(v??''); }
+  function fmtMoney(v) { const n = Number(v); return Number.isFinite(n) ? n.toFixed(2) : ''; }
 
-  function cardURL(card){
-    const s = (card.suit||card.Suit||'').toString().toUpperCase();
-    const r = (card.rank||card.Rank||'');
-    const suit = s==='S'?'SPADE':s==='H'?'HEART':s==='D'?'DIAMOND':s==='C'?'CLUB':'';
-    let rt = ''; const n=Number(r);
-    if(Number.isFinite(n)){
-      rt = (n>=2&&n<=10)?String(n): n===11?'11-JACK':n===12?'12-QUEEN':n===13?'13-KING':(n===14||n===1)?'1-ACE':'';
-    } else {
-      const up=String(r).toUpperCase();
-      rt = up==='A'?'1-ACE':up==='K'?'13-KING':up==='Q'?'12-QUEEN':up==='J'?'11-JACK':'';
-    }
-    return (suit && rt) ? `/static/card_svgs/${suit}-${rt}.svg` : null;
-  }
-
-  function renderCardImg(card) {
-    const img = document.createElement('img');
-    img.className = 'cardimg';
-    const url = cardURL(card);
-    if (url) {
-      img.src = url;
-      img.alt = url.split('/').pop() || 'card';
-    } else {
-      img.src = '/static/card_svgs/card_back.png';
-      img.alt = 'card';
-    }
+  // your card images: a face from card_svgs, or the card back when there is no card
+  const SUIT_FILES = { S: 'SPADE', H: 'HEART', D: 'DIAMOND', C: 'CLUB' };
+  const RANK_FILES = { 1: '1-ACE', 11: '11-JACK', 12: '12-QUEEN', 13: '13-KING', 14: '1-ACE' };
+  const RANK_NAMES = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
+  function makeCard(card) {
+    const suit = String(card?.suit || '').toUpperCase();
+    const n = Number(card?.rank);
+    const known = !!SUIT_FILES[suit] && n >= 1 && n <= 14;
+    const img = el('img', known ? 'pcard' : 'pcard back');
+    img.src = known
+      ? `/static/card_svgs/${SUIT_FILES[suit]}-${RANK_FILES[n] || n}.svg`
+      : '/static/card_svgs/card_back.png';
+    img.alt = known ? `${RANK_NAMES[n] || n} of ${SUIT_FILES[suit].toLowerCase()}s` : 'face down card';
+    img.draggable = false;
     return img;
   }
 
-  function getShowdownHandsArray(hand) {
-    const raw = hand?.showDownHands ?? hand?.ShowDownHands ?? null;
-    return Array.isArray(raw) ? raw : [];
+  function makeSeat(player, cards) {
+    const seat = el('div', 'seat');
+    const cardRow = el('div', 'seat-cards');
+    cards.forEach(c => cardRow.appendChild(makeCard(c)));
+
+    const plate = el('div', 'plate');
+    plate.appendChild(el('div', 'name', player.name || 'player'));
+    plate.appendChild(el('div', 'chips', fmtMoney(player.stack)));
+
+    seat.appendChild(cardRow);
+    seat.appendChild(plate);
+    return seat;
   }
 
-  const pollState = (() => {
-    let timer=null;
-    async function tick(){
-      const room = roomSel.value;
-      statusEl.textContent='updating…'; statusEl.className='pill';
-      try {
-        const res = await api.state(room);
-        if (!res.ok) {
-          const txt = (await res.text()).trim().toLowerCase();
-          if (res.status === 400 && txt.includes('player not in room')) {
-            await showLobby(room);
-          } else if (res.status === 401) {
-            location.href='/login'; return;
-          } else {
-            statusEl.textContent='error'; statusEl.className='pill err';
-          }
-          return;
-        }
-        const st = JSON.parse(await res.text());
-        renderState(st);
-        statusEl.textContent='connected'; statusEl.className='pill';
-      } catch (e) {
-        statusEl.textContent='error'; statusEl.className='pill err';
-      } finally { timer=setTimeout(tick, 1000); }
-    }
-    function start(){ if(!timer) timer=setTimeout(tick, 80); }
-    function stop(){ if(timer){ clearTimeout(timer); timer=null; } }
-    function now(){ stop(); start(); }
-    function soon(){ stop(); timer=setTimeout(tick, 300); }
-    document.addEventListener('visibilitychange', ()=>{ if(document.hidden) stop(); else now(); });
-    start();
-    return { start, stop, now, soon };
-  })();
+  // seats go around an oval sized to the table; angle 90° is the bottom (your seat)
+  function seatAngles(count) {
+    return Array.from({ length: count }, (_, i) => Math.PI / 2 + i * 2 * Math.PI / count);
+  }
+  function ovalPoint(angle, scale = 1) {
+    const w = tableEl.clientWidth, h = tableEl.clientHeight;
+    const style = getComputedStyle(document.documentElement);
+    const seatW = parseFloat(style.getPropertyValue('--seat-w')) || 128;
+    const heroW = parseFloat(style.getPropertyValue('--hero-w')) || 70;
+    const rx = Math.max(0, w / 2 - seatW / 2 - 2);
+    const ry = Math.max(0, h / 2 - (heroW * 1.4 + 56) / 2); // half the height of your seat
+    return { x: w / 2 + rx * scale * Math.cos(angle), y: h / 2 + ry * scale * Math.sin(angle) };
+  }
+  function placeAt(node, point) {
+    node.style.left = point.x + 'px';
+    node.style.top = point.y + 'px';
+  }
+  function placeOnOval(node, angle, scale = 1) { placeAt(node, ovalPoint(angle, scale)); }
 
-  // who is at the table, shown whether or not you have joined
-  function renderRoster(players){
+  // slides each winner's chips from the middle of the table to in front of them.
+  // The table redraws every second, so these are only created once per result.
+  function showWinnings(winners, angleByName, key) {
+    const isNew = key !== winKey;
+    if (isNew) {
+      winKey = key;
+      winLayer.replaceChildren();
+    }
+    winners.forEach((winner, i) => {
+      if (!angleByName.has(winner.name)) return;
+      const target = ovalPoint(angleByName.get(winner.name), 0.56);
+      let chip = winLayer.children[i];
+      if (!chip) {
+        chip = el('div', 'win-chip');
+        const img = el('img');
+        img.src = '/static/chips/chips.png';
+        img.alt = '';
+        chip.appendChild(img);
+        chip.appendChild(el('span', '', '+' + fmtMoney(winner.amount)));
+        placeAt(chip, { x: tableEl.clientWidth / 2, y: tableEl.clientHeight * 0.4 });
+        winLayer.appendChild(chip);
+        setTimeout(() => placeAt(chip, target), 60);
+      } else if (!isNew) {
+        placeAt(chip, target);
+      }
+    });
+  }
+  function clearWinnings() {
+    winKey = '';
+    winLayer.replaceChildren();
+  }
+
+  // everyone's hand at showdown, listed under the board
+  function drawShowdownList(hands, winnerNames) {
+    showdownList.replaceChildren();
+    hands.forEach(entry => {
+      const cards = entry.Hand || [];
+      if (!cards.length) return;
+      const row = el('div', 'showdown-entry' + (winnerNames.has(entry.PlayerName) ? ' won' : ''));
+      row.appendChild(el('div', 'showdown-name', entry.PlayerName));
+      const cardRow = el('div', 'showdown-cards');
+      cards.forEach(c => cardRow.appendChild(makeCard(c)));
+      row.appendChild(cardRow);
+      showdownList.appendChild(row);
+    });
+    const any = showdownList.children.length > 0;
+    showdownList.style.display = any ? 'flex' : 'none';
+    showdownList.classList.toggle('crowded', showdownList.children.length > 4);
+    tableEl.classList.toggle('showing-down', any);
+  }
+
+  function drawBoard(board, handRunning) {
+    boardEl.replaceChildren(...board.map(makeCard));
+    if (handRunning) {
+      for (let i = board.length; i < 5; i++) boardEl.appendChild(el('div', 'card-slot'));
+    }
+  }
+
+  function clearTable() {
+    stopCountdown();
+    potEl.textContent = '0.00';
+    potBox.classList.add('empty');
+    boardEl.replaceChildren();
+    seatsLayer.replaceChildren();
+    betsLayer.replaceChildren();
+    showdownBanner.style.display = 'none';
+    actionMsgEl.style.display = 'none';
+    drawShowdownList([], new Set());
+    clearWinnings();
+    myTurn = false;
+    lastHeroWas67 = false;
+    lastBoardLen = 0;
+    raiseChosen = false;
+    prevActionMessage = '';
+  }
+
+  // who is at the table, shown before you join
+  function renderRoster(players) {
     const names = players.map(p => p.name + (p.sittingOut ? ' (sitting out)' : ''));
     rosterEl.textContent = `At this table (${names.length}/9): ${names.join(', ') || 'nobody yet'}`;
   }
 
-  // the table as seen before joining: names and stacks only, no cards
-  async function showLobby(room){
-    const res = await api.players(room);
-    if (res.status === 401) { location.href='/login'; return; }
-    if (!res.ok) { statusEl.textContent='error'; statusEl.className='pill err'; return; }
-    const data = await res.json();
-    const players = Array.isArray(data.players) ? data.players : [];
-
-    renderState(null);
-    renderRoster(players);
-    players.forEach((p, i) => {
-      const pos = ellipseXY(heroPolar() + i * 2 * Math.PI / players.length, SEAT_RX, SEAT_RY);
-      const seat = document.createElement('div');
-      seat.className = 'seat' + (p.sittingOut ? ' sittingout' : '');
-      seat.style.left = pos.x + '%'; seat.style.top = pos.y + '%';
-
-      const name = document.createElement('strong'); name.textContent = p.name;
-      const chips = document.createElement('div'); chips.className = 'chips';
-      const chipImg = document.createElement('img'); chipImg.src = '/static/chips/chips.png'; chipImg.alt = '';
-      const stack = document.createElement('span'); stack.textContent = fmtMoney(p.stack);
-      chips.appendChild(chipImg); chips.appendChild(stack);
-      seat.appendChild(name); seat.appendChild(chips);
-      seatsLayer.appendChild(seat);
-    });
-
-    // nothing to act on until you join
-    [foldBtn, checkBtn, callBtn, raiseBtn, showHandBtn, hideHandBtn].forEach(b => b.disabled = true);
-    statusEl.textContent='not joined'; statusEl.className='pill';
+  async function loadTables() {
+    const res = await api.tables();
+    if (res.status === 401) { location.href = '/login'; return false; }
+    if (!res.ok) { setStatus('error', 'err'); return false; }
+    tables = (await res.json()).tables || [];
+    return true;
   }
 
-  let prevActionMessage = '';
+  let pickerDrawn = '';
+  function renderPicker() {
+    // only redraw when something changed, so a tap isn't lost to a refresh
+    const key = JSON.stringify(tables);
+    if (key === pickerDrawn) return;
+    pickerDrawn = key;
+    tableList.replaceChildren(...tables.map(t => {
+      const row = el('button', 'table-row');
+      row.type = 'button';
+      const info = el('div', 'table-info');
+      info.appendChild(el('div', 'table-title', t.name));
+      info.appendChild(el('div', 'table-meta', `Blinds ${fmtMoney(t.smallBlind)} / ${fmtMoney(t.bigBlind)} · Buy-in ${t.minBuyIn}–${t.maxBuyIn}`));
+      info.appendChild(el('div', 'table-who', t.players.length ? t.players.join(', ') : 'No one here yet'));
+      if (t.seated) info.appendChild(el('div', 'table-seated', "You're seated here"));
+      const count = el('div', 'table-count');
+      count.appendChild(el('strong', '', `${t.players.length}/${t.maxPlayers}`));
+      count.appendChild(el('span', '', t.players.length === 1 ? 'player' : 'players'));
+      row.appendChild(info);
+      row.appendChild(count);
+      row.addEventListener('click', () => { location.hash = `table-${t.id}`; });
+      return row;
+    }));
+  }
 
-  function renderState(st){
-    if (!st || (Object.keys(st).length===0)){
-      potEl.textContent='—';
-      stopCountdown();
-      boardEl.innerHTML=''; seatsLayer.innerHTML=''; betsLayer.innerHTML=''; myHandEl.innerHTML='';
-      showdownBanner.style.display='none'; showdownList.style.display='none'; showdownList.innerHTML='';
-      actionMsgEl.style.display='none';
-      lastHeroWas67 = false;
-      raiseChosen = false;
-      lastBoardLen = 0;
-      if (timebankDisplayEl) timebankDisplayEl.textContent = '';
-      updateEmoteCooldownUI(null, Date.now());
-      if (showHandBtn && hideHandBtn) {
-        showHandBtn.disabled = false;
-        hideHandBtn.disabled = true;
+  // the buy-in box and title follow the chosen table
+  function applyTable() {
+    const t = currentTable();
+    if (!t) return;
+    tableNameEl.textContent = t.name;
+    buyinRange.textContent = `${t.minBuyIn}–${t.maxBuyIn}`;
+    stackInp.min = t.minBuyIn;
+    stackInp.max = t.maxBuyIn;
+    stackInp.value = Math.min(t.maxBuyIn, Math.max(t.minBuyIn, 40));
+    raiseAmt.step = t.smallBlind;
+  }
+
+  function openFromAddress() {
+    const match = /^#table-(\d+)$/.exec(location.hash);
+    currentTableId = match ? match[1] : '';
+    clearTable();
+    setQueuedDisplay('');
+    showMsg('');
+    lastRaiseHandKey = '';
+    pickerDrawn = '';
+    rosterEl.textContent = '';
+    tableNameEl.textContent = 'Poker';
+    setMode(currentTableId ? 'lobby' : 'picker');
+    applyTable();
+  }
+  window.addEventListener('hashchange', () => { openFromAddress(); pollState.now(); });
+
+  // the table as seen before joining: names and stacks only, no cards
+  async function showLobby(room, isStale) {
+    const res = await api.players(room);
+    if (res.status === 401) { location.href = '/login'; return; }
+    if (!res.ok) { setStatus('error', 'err'); return; }
+    const data = await res.json();
+    if (isStale()) return;
+    const players = Array.isArray(data.players) ? data.players : [];
+
+    clearTable();
+    setQueuedDisplay('');
+    setMode('lobby');
+    renderRoster(players);
+    const angles = seatAngles(players.length);
+    players.forEach((p, i) => {
+      const seat = makeSeat(p, []);
+      if (p.sittingOut) {
+        seat.classList.add('sittingout');
+        seat.appendChild(el('div', 'seat-note', 'sitting out'));
       }
-      return;
-    }
-
-    const hand = st.hand || st.Hand || {};
-    let serverNowMs = Number(hand.serverCurrentTimeUnixMs ?? hand.ServerCurrentTimeUnixMs);
-    if (!Number.isFinite(serverNowMs) || serverNowMs <= 0) serverNowMs = Date.now();
-
-    const actorName = String(hand.actionPlayerName ?? hand.ActionPlayerName ?? '').trim();
-    const sbName = String(hand.smallBlindName   ?? hand.SmallBlindName   ?? '').trim();
-    const bbName = String(hand.bigBlindName     ?? hand.BigBlindName     ?? '').trim();
-    const dealerName = String(hand.dealerName    ?? hand.DealerName    ?? '').trim();
-
-    potEl.textContent = fmtMoney(hand.pot ?? hand.Pot ?? '');
-
-    const board = Array.isArray(hand.board ?? hand.Board) ? (hand.board ?? hand.Board) : [];
-    const currentBoardLen = board.length;
-    boardEl.innerHTML='';
-    board.forEach(c=>boardEl.appendChild(renderCardImg(c)));
-    if (currentBoardLen > lastBoardLen) {
-      for (let i = lastBoardLen; i < currentBoardLen; i++) {
-        setTimeout(() => safePlayDeal(), (i - lastBoardLen) * 120);
-      }
-    }
-    lastBoardLen = currentBoardLen;
-
-    const rawPlayers = Array.isArray(st.players || st.Players)
-      ? (st.players || st.Players).slice()
-      : [];
-    renderRoster(rawPlayers);
-
-    // HERO SEAT DETECTION
-    const heroIdFromState = st.heroID || st.heroId || st.HeroID || null;
-    let heroIdx = -1;
-
-    if (heroIdFromState) {
-      const heroIdNorm = String(heroIdFromState).trim();
-      heroIdx = rawPlayers.findIndex(p =>
-        String(p.id ?? p.ID ?? '').trim() === heroIdNorm
-      );
-    }
-
-    if (heroIdx < 0 && myName) {
-      const myLower = myName.trim().toLowerCase();
-      heroIdx = rawPlayers.findIndex(p =>
-        String(p.name ?? p.Name ?? '').trim().toLowerCase() === myLower
-      );
-    }
-
-    if (heroIdx < 0) {
-      heroIdx = rawPlayers.findIndex(p => {
-        const h = p.hand ?? p.Hand;
-        return Array.isArray(h) && h.length > 0;
-      });
-    }
-
-    if (heroIdx < 0) heroIdx = 0;
-
-    const hero = rawPlayers[heroIdx] || null;
-    const others = rawPlayers.length
-      ? [...rawPlayers.slice(heroIdx+1), ...rawPlayers.slice(0, heroIdx)]
-      : [];
-
-    const heroTheta = heroPolar();
-    const othersTheta = otherPolars(others.length);
-    const players = hero ? [hero, ...others] : others.slice();
-    const angles  = hero ? [heroTheta, ...othersTheta] : othersTheta.slice();
-
-    // Hero show-hand buttons state
-    if (showHandBtn && hideHandBtn) {
-      const heroShowing = !!(hero && (hero.showingHand ?? hero.ShowingHand));
-      showHandBtn.disabled = heroShowing;
-      hideHandBtn.disabled = !heroShowing;
-    }
-
-    // Update hero timebank under Emote button
-    if (timebankDisplayEl) {
-      if (hero) {
-        const tbMs = Number(hero.timeBankUnixMs ?? hero.TimeBankUnixMs ?? 0) || 0;
-        const label = tbMs > 0 ? (tbMs/1000).toFixed(1) + 's' : '0.0s';
-        timebankDisplayEl.textContent = 'Timebank: ' + label;
-      } else {
-        timebankDisplayEl.textContent = '';
-      }
-    }
-
-    // Seats
-    seatsLayer.innerHTML='';
-    players.forEach((p,i)=>{
-      const pos = ellipseXY(angles[i], SEAT_RX, SEAT_RY);
-      const name = String(p.name ?? p.Name ?? '').trim() || '(player)';
-      const isActing = !!(actorName && name === actorName);
-      const isSB = (name === sbName);
-      const isBB = (name === bbName);
-      const isDealer = (name === dealerName);
-      const tbMs = Number(p.timeBankUnixMs ?? p.TimeBankUnixMs ?? 0) || 0;
-      const isHeroSeat = (i === 0 && !!hero);
-
-      const seat=document.createElement('div');
-      seat.className='seat'+(isHeroSeat?' hero':'')+(isActing?' acting':'')+((p.sittingOut ?? p.SittingOut)?' sittingout':'')+((p.folded ?? p.Folded)?' folded':'');
-      seat.style.left=pos.x+'%'; seat.style.top=pos.y+'%';
-
-      const nameWrap = document.createElement('div');
-      const nameSpan = document.createElement('strong'); nameSpan.textContent = name;
-      nameWrap.appendChild(nameSpan);
-
-      if (isSB) {
-        const sbSpan = document.createElement('span');
-        sbSpan.className = 'sb-indicator';
-        sbSpan.textContent = 'SB';
-        nameWrap.appendChild(sbSpan);
-      }
-
-      if (isBB) {
-        const bbSpan = document.createElement('span');
-        bbSpan.className = 'bb-indicator';
-        bbSpan.textContent = 'BB';
-        nameWrap.appendChild(bbSpan);
-      }
-
-      if (isDealer) {
-        const dealerSpan = document.createElement('span');
-        dealerSpan.className = 'dealer-indicator';
-        dealerSpan.textContent = 'D';
-        nameWrap.appendChild(dealerSpan);
-      }
-
-      if (isActing) {
-        const baseTimer = document.createElement('span');
-        baseTimer.className = 'act-timer-seat timer-ok base-timer';
-        const clock = document.createTextNode('⏱ ');
-        const tval = document.createElement('span');
-        tval.className = 'tval';
-        tval.textContent = '0.0s';
-        baseTimer.appendChild(clock); baseTimer.appendChild(tval);
-        nameWrap.appendChild(baseTimer);
-
-        if (tbMs > 0) {
-          const tbTimer = document.createElement('span');
-          tbTimer.className = 'act-timer-seat timer-ok tb-timer';
-          tbTimer.style.display = 'none';
-          const icon = document.createTextNode('⏳ ');
-          const tbVal = document.createElement('span');
-          tbVal.className = 'tval';
-          tbVal.textContent = (tbMs/1000).toFixed(1)+'s';
-          tbTimer.appendChild(icon);
-          tbTimer.appendChild(tbVal);
-          nameWrap.appendChild(tbTimer);
-        }
-      }
-
-      const chips=document.createElement('div'); chips.className='chips';
-      const chipImg=document.createElement('img'); chipImg.src='/static/chips/chips.png'; chipImg.alt='';
-      const chipsText=document.createElement('span'); chipsText.textContent=fmtMoney(p.stack ?? p.Stack ?? '');
-      chips.appendChild(chipImg); chips.appendChild(chipsText);
-
-      seat.appendChild(nameWrap);
-      seat.appendChild(chips);
-
-      const sittingOut = !!(p.sittingOut ?? p.SittingOut);
-      const folded = !!(p.folded ?? p.Folded);
-      const handArr = Array.isArray(p.hand ?? p.Hand) ? (p.hand ?? p.Hand) : [];
-      const showing = !!(p.showingHand ?? p.ShowingHand);
-
-      if (!sittingOut && !folded) {
-        const holes = document.createElement('div');
-        holes.className = 'seat-holes';
-
-        if (showing && handArr.length) {
-          handArr.slice(0,2).forEach((c) => {
-            const img = document.createElement('img');
-            const url = cardURL(c);
-            img.src = url || '/static/card_svgs/card_back.png';
-            img.alt = url ? url.split('/').pop() : 'card';
-            holes.appendChild(img);
-          });
-        } else {
-          const card1 = document.createElement('img');
-          card1.src = '/static/card_svgs/card_back.png';
-          card1.alt = 'card back';
-          const card2 = document.createElement('img');
-          card2.src = '/static/card_svgs/card_back.png';
-          card2.alt = 'card back';
-          holes.appendChild(card1);
-          holes.appendChild(card2);
-        }
-
-        seat.appendChild(holes);
-      }
-
-      // Emotes
-      const emTextRaw = String(p.emoteText ?? p.EmoteText ?? '').trim();
-      const emText    = emTextRaw;
-      const emAudio   = String(p.emoteAudio ?? p.EmoteAudio ?? '').trim();
-      const emEnds    = Number(p.emoteEndsUnixMs ?? p.EmoteEndsUnixMs ?? 0) || 0;
-
-      const holdKey = name;
-      const holdUntil = emoteHoldUntilByName.get(holdKey) || 0;
-      const shouldShow = emText && (serverNowMs <= Math.max(emEnds, holdUntil));
-
-      if (emText && emEnds > 0) {
-        if (serverNowMs <= emEnds + 200) {
-          emoteHoldUntilByName.set(holdKey, emEnds + 200);
-        }
-      }
-
-      const emKey = emText && emEnds ? `${holdKey}|${emEnds}|${emText}` : '';
-      const lastKey = lastEmoteKeyByName.get(holdKey);
-      if (emKey && emKey !== lastKey) {
-        playEmoteAudio(emAudio);
-        lastEmoteKeyByName.set(holdKey, emKey);
-      }
-
-      let bubble = seat.querySelector('.emote-bubble');
-      if (shouldShow) {
-        if (!bubble) {
-          bubble = document.createElement('div');
-          bubble.className = 'emote-bubble sticky';
-          seat.appendChild(bubble);
-        }
-        bubble.textContent = emText;
-      } else if (bubble) {
-        bubble.remove();
-      }
-
+      placeOnOval(seat, angles[i]);
       seatsLayer.appendChild(seat);
     });
+    setStatus('watching');
+  }
 
-    renderBets(players, angles);
+  const lastEmoteKeyByName = new Map();
 
-    // Hero cards at bottom: ALWAYS show hero's actual hole cards (server should include hero hand)
-    myHandEl.innerHTML='';
-    const myCards = players[0] ? (players[0].hand ?? players[0].Hand ?? []) : [];
-    if (Array.isArray(myCards) && myCards.length) {
-      myCards.forEach(c=>myHandEl.appendChild(renderCardImg(c)));
+  function addEmote(seat, p, serverNowMs) {
+    const text = String(p.emoteText || '').trim();
+    const ends = Number(p.emoteEndsUnixMs) || 0;
+    if (!text || serverNowMs > ends) return;
+    const key = `${ends}|${text}`;
+    if (lastEmoteKeyByName.get(p.name) !== key) {
+      lastEmoteKeyByName.set(p.name, key);
+      playEmoteAudio(p.emoteAudio);
     }
+    seat.appendChild(el('div', 'emote-bubble', text));
+  }
+
+  function renderState(st) {
+    const hand = st.hand || {};
+    const players = Array.isArray(st.players) ? st.players : [];
+    const serverNowMs = Number(hand.serverCurrentTimeUnixMs) || Date.now();
+    const street = String(hand.street || '').toLowerCase();
+    const handRunning = street !== '';
+    const actorName = handRunning ? String(hand.actionPlayerName || '') : '';
+    const sdMsg = String(hand.showDownMessage || '').trim();
+    const sdHands = Array.isArray(hand.showDownHands) ? hand.showDownHands : [];
+    const isShowdown = street === 'showdown' && (sdMsg !== '' || sdHands.length > 0);
+    const winners = isShowdown && Array.isArray(hand.winners) ? hand.winners : [];
+    const winnerNames = new Set(winners.map(w => w.name));
+
+    // you sit at the bottom; everyone else follows in turn order
+    const heroIdx = Math.max(0, players.findIndex(p => p.id === st.heroID));
+    const ordered = [...players.slice(heroIdx), ...players.slice(0, heroIdx)];
+    const hero = ordered[0] || null;
+    const angles = seatAngles(ordered.length);
+
+    renderRoster(players);
+
+    // pot and board
+    lastPot = Number(hand.pot) || 0;
+    potEl.textContent = fmtMoney(lastPot);
+    // once there's a winner the pot has moved over to them
+    potBox.classList.toggle('empty', !handRunning || lastPot <= 0 || winners.length > 0);
+    const board = Array.isArray(hand.board) ? hand.board : [];
+    drawBoard(board, handRunning);
+    for (let i = lastBoardLen; i < board.length; i++) setTimeout(() => safePlay(dealSound), (i - lastBoardLen) * 120);
+    lastBoardLen = board.length;
+
+    // seats and bets
+    seatsLayer.replaceChildren();
+    betsLayer.replaceChildren();
+    const angleByName = new Map(ordered.map((p, i) => [p.name, angles[i]]));
+    ordered.forEach((p, i) => {
+      const isHero = i === 0;
+      const own = Array.isArray(p.hand) ? p.hand : [];
+      let cards = [];
+      if (isHero || p.showingHand) cards = own;           // face up
+      if (!cards.length && p.inHand) cards = [null, null];    // face down, only while holding cards
+
+      const seat = makeSeat(p, cards);
+      const acting = !!actorName && p.name === actorName && !isShowdown;
+      const folded = handRunning && p.folded && !p.inHand;
+      if (isHero) seat.classList.add('hero');
+      if (acting) seat.classList.add('acting');
+      if (folded) seat.classList.add('folded');
+      if (p.sittingOut) seat.classList.add('sittingout');
+      if (winnerNames.has(p.name)) seat.classList.add('winner');
+
+      const badges = el('div', 'badges');
+      if (handRunning && p.name === hand.dealerName) badges.appendChild(el('span', 'badge dealer', 'D'));
+      if (handRunning && p.name === hand.smallBlindName) badges.appendChild(el('span', 'badge', 'SB'));
+      if (handRunning && p.name === hand.bigBlindName) badges.appendChild(el('span', 'badge', 'BB'));
+      seat.querySelector('.plate').appendChild(badges);
+
+      if (acting) {
+        const timers = el('div', 'timers');
+        const makeTimer = (className, label) => {
+          const pill = el('span', 'timer timer-ok ' + className, label);
+          pill.appendChild(el('span', 'tval'));
+          return pill;
+        };
+        timers.appendChild(makeTimer('base-timer', ''));
+        if (Number(p.timeBankUnixMs) > 0) {
+          const bank = makeTimer('tb-timer', 'Bank');
+          bank.hidden = true;
+          timers.appendChild(bank);
+        }
+        seat.appendChild(timers);
+      } else if (p.sittingOut) {
+        seat.appendChild(el('div', 'seat-note', 'sitting out'));
+      } else if (folded) {
+        seat.appendChild(el('div', 'seat-note', 'folded'));
+      }
+
+      addEmote(seat, p, serverNowMs);
+      placeOnOval(seat, angles[i]);
+      seatsLayer.appendChild(seat);
+
+      const bet = Number(p.currentBet) || 0;
+      if (handRunning && !isShowdown && bet > 0) {
+        const chip = el('div', 'bet');
+        const img = el('img');
+        img.src = '/static/chips/chips.png';
+        img.alt = 'bet';
+        chip.appendChild(img);
+        chip.appendChild(el('span', '', fmtMoney(bet)));
+        placeOnOval(chip, angles[i], i === 0 ? 0.54 : 0.6);
+        betsLayer.appendChild(chip);
+      }
+    });
+
+    drawShowdownList(isShowdown ? sdHands : [], winnerNames);
+    if (winners.length) showWinnings(winners, angleByName, JSON.stringify([winners, board]));
+    else clearWinnings();
 
     // 6-7 sound
-    if (Array.isArray(myCards) && myCards.length === 2) {
-      const r1 = parseInt(myCards[0].rank ?? myCards[0].Rank ?? 0, 10);
-      const r2 = parseInt(myCards[1].rank ?? myCards[1].Rank ?? 0, 10);
-      const is67 = ((r1 === 6 && r2 === 7) || (r1 === 7 && r2 === 6));
-      if (is67 && !lastHeroWas67) { safePlay67(); lastHeroWas67 = true; }
-      else if (!is67) { lastHeroWas67 = false; }
-    } else { lastHeroWas67 = false; }
+    const myCards = Array.isArray(hero?.hand) ? hero.hand : [];
+    const is67 = myCards.length === 2 && myCards.map(c => Number(c.rank)).sort().join() === '6,7';
+    if (is67 && !lastHeroWas67) safePlay(audio67);
+    lastHeroWas67 = is67;
 
-    // Action message and sounds
-    const actionMsg = String(hand.currentActionMessage ?? hand.CurrentActionMessage ?? '').trim();
-    if (actionMsg){
-      actionMsgEl.textContent=actionMsg;
-      actionMsgEl.style.display='block';
-      if (actionMsg !== prevActionMessage) {
-        if (/\b(check|checked)\b/i.test(actionMsg)) {
-          safePlayCheck();
-        } else if (/\b(call|called|calls|raise|raised|raises|re-?raise|reraise|bet|bets)\b/i.test(actionMsg)) {
-          safePlayChip();
-          if (!/^\s*fold/i.test(currentQueued)) {
-            setQueuedDisplay('');
-            showMsg('Your queued action was cleared (opponent raised)', 'ok');
-          }
-        }
+    // messages and sounds
+    const actionMsg = handRunning ? String(hand.currentActionMessage || '').trim() : '';
+    showdownBanner.style.display = isShowdown && sdMsg ? 'block' : 'none';
+    showdownBanner.textContent = sdMsg;
+    actionMsgEl.style.display = actionMsg && !isShowdown ? 'block' : 'none';
+    actionMsgEl.textContent = actionMsg;
+    if (actionMsg && actionMsg !== prevActionMessage) {
+      if (/\bchecked\b/i.test(actionMsg)) safePlay(checkSound);
+      else if (/\b(called|raised)\b/i.test(actionMsg)) {
+        safePlay(chipSound);
+        // the server drops queued calls and raises when someone raises
+        if (currentQueued && currentQueued !== 'Fold') setQueuedDisplay('');
       }
-    } else { actionMsgEl.style.display='none'; actionMsgEl.textContent=''; }
+    }
+    // a queued action is used up once your turn comes or the table says you acted
+    myTurn = !!hero && actorName === hero.name && !!hero.inHand;
+    if (myTurn || (hero && actionMsg !== prevActionMessage && actionMsg.startsWith(hero.name + ' '))) setQueuedDisplay('');
     prevActionMessage = actionMsg;
 
-    // Timers
-    const deadlineMs = Number(hand.actionDeadlineUnixMs ?? hand.ActionDeadlineUnixMs ?? 0) || 0;
-    let actorTimebankMs = 0;
-    if (actorName) {
-      const actor = players.find(p => (String(p.name ?? p.Name ?? '').trim() === actorName));
-      if (actor) {
-        actorTimebankMs = Number(actor.timeBankUnixMs ?? actor.TimeBankUnixMs ?? 0) || 0;
-      }
-    }
-    if (deadlineMs > 0) startCountdown(deadlineMs, serverNowMs, actorTimebankMs);
+    const deadlineMs = Number(hand.actionDeadlineUnixMs) || 0;
+    const actor = players.find(p => p.name === actorName);
+    if (actor && deadlineMs > 0) startCountdown(deadlineMs, serverNowMs, Number(actor.timeBankUnixMs) || 0);
     else stopCountdown();
 
-    // Showdown display
-    const sdMsg = String(hand.showDownMessage ?? hand.ShowDownMessage ?? '').trim();
-    const sdHands = getShowdownHandsArray(hand);
-    const street = String(hand.street ?? hand.Street ?? '').toLowerCase();
-    const hasShowdown = (street==='showdown') && (sdMsg.length > 0 || (Array.isArray(sdHands) && sdHands.length > 0));
-    showdownBanner.style.display = hasShowdown ? 'block' : 'none';
-    showdownBanner.textContent = hasShowdown ? (sdMsg || 'Showdown') : '';
-    showdownList.innerHTML = '';
-    if (hasShowdown && Array.isArray(sdHands) && sdHands.length) {
-      const nameById = new Map();
-      (st.players || st.Players || []).forEach(p => {
-        const pid = String(p.id ?? p.ID ?? p.playerId ?? p.PlayerID ?? '').trim();
-        const nm  = String(p.name ?? p.Name ?? '').trim();
-        if (pid) nameById.set(pid, nm);
-        if (nm && !nameById.has(nm)) nameById.set(nm, nm);
-      });
-      sdHands.forEach(entry => {
-        const cards = entry.Hand ?? entry.hand ?? null;
-        if (!Array.isArray(cards) || cards.length === 0) return;
-        const pidOrName = String(entry.PlayerName ?? entry.playerName ?? entry.PlayerID ?? entry.playerId ?? '').trim();
-        const displayName = nameById.get(pidOrName) || pidOrName || 'player';
-        const row = document.createElement('div');
-        row.className = 'entry';
-        const who = document.createElement('div'); who.className = 'who'; who.textContent = displayName;
-        const cardsWrap = document.createElement('div'); cardsWrap.className = 'cards';
-        cards.forEach(c => cardsWrap.appendChild(renderCardImg(c)));
-        row.appendChild(who); row.appendChild(cardsWrap);
-        showdownList.appendChild(row);
-      });
-      showdownList.style.display = showdownList.children.length ? 'flex' : 'none';
-    } else {
-      showdownList.style.display = 'none';
-    }
-
-    // Betting controls
-    const avail = new Set(hand.avaliableActions || hand.availableActions || []);
-    const myBet   = Number((players[0] && (players[0].currentBet ?? players[0].CurrentBet)) ?? 0) || 0;
-    const tableBet = Number(hand.currentBet ?? hand.CurrentBet ?? 0) || 0;
+    // betting controls
+    const avail = new Set(hand.avaliableActions || []);
+    const myBet = Number(hero?.currentBet) || 0;
+    const myStack = Number(hero?.stack) || 0;
+    const tableBet = Number(hand.currentBet) || 0;
     lastHandCurrentBet = tableBet;
+    lastCallAmt = Math.min(myStack, Math.max(0, tableBet - myBet));
+    callAmtEl.textContent = fmtMoney(lastCallAmt);
+    callAmtEl.dataset.val = String(lastCallAmt);
 
-    const callAmt = Math.max(0, tableBet - myBet);
-    callAmtEl.textContent = fmtMoney(callAmt);
-    callAmtEl.dataset.val = String(callAmt);
-
-    const ONE_BB = 0.25;
-    let minAdd = Number(hand.raiseAmount ?? hand.RaiseAmount ?? 0);
-    if (!Number.isFinite(minAdd) || minAdd <= 0) {
-      if (tableBet <= myBet) { minAdd = ONE_BB; }
-      else { minAdd = Math.max(ONE_BB, tableBet - myBet); }
-    }
-    lastMinRaiseAdd = minAdd;
-
-    const myStack = Number((players[0] && (players[0].stack ?? players[0].Stack)) ?? 0) || 0;
-    const baseRaiseTo = tableBet + minAdd;
-    const maxRaiseTo = myBet + myStack;
-
-    const sliderMin = Math.max(0, Math.round(baseRaiseTo * 100) / 100);
-    const sliderMax = Math.max(sliderMin, Math.round(maxRaiseTo * 100) / 100);
-
-    currentRaiseMin = sliderMin;
-    currentRaiseMax = sliderMax;
+    const smallestRaise = step();
+    let minAdd = Number(hand.raiseAmount) || 0;
+    if (minAdd <= 0) minAdd = tableBet <= myBet ? smallestRaise : Math.max(smallestRaise, tableBet - myBet);
+    useMultiples = street === 'pre-flop' || tableBet - myBet > 0.001;
+    presetA.textContent = useMultiples ? '2x' : '½ Pot';
+    presetB.textContent = useMultiples ? '3x' : 'Pot';
+    const maxRaiseTo = Math.round((myBet + myStack) * 100) / 100;
+    currentRaiseMin = Math.max(0, Math.round((tableBet + minAdd) * 100) / 100);
+    currentRaiseMax = Math.max(currentRaiseMin, maxRaiseTo);
 
     // a new street or hand starts over at the minimum raise
-    const handKey = `${street}|${sbName}`;
-    if (handKey !== lastRaiseHandKey) raiseChosen = false;
+    const handKey = `${street}|${hand.smallBlindName || ''}`;
+    if (handKey !== lastRaiseHandKey) {
+      raiseChosen = false;
+      setQueuedDisplay(''); // the server clears queued actions between streets
+    }
     lastRaiseHandKey = handKey;
 
     if (document.activeElement === raiseAmt) {
@@ -933,78 +717,94 @@ document.addEventListener('DOMContentLoaded', () => {
       previewRaise();
     } else {
       const picked = Number(raiseAmt.value || NaN);
-      const stillLegal = picked >= sliderMin - 1e-9 && picked <= sliderMax + 1e-9;
+      const stillLegal = picked >= currentRaiseMin - 1e-9 && picked <= currentRaiseMax + 1e-9;
       // if the picked amount is no longer legal, go back to the minimum, never to all-in
       if (!raiseChosen || !stillLegal) {
         raiseChosen = false;
-        setRaise(sliderMin);
+        setRaise(currentRaiseMin);
       } else {
         setRaise(picked); // the slider range may have moved
       }
     }
 
-    if (avail.has('check')) { foldBtn.disabled = true; } else { foldBtn.disabled = false; }
-    checkBtn.disabled = !avail.has('check');
-    callBtn.disabled  = !avail.has('call') || callAmt <= 0.0001;
+    // show either Check or Call, whichever applies
+    const canCheck = avail.has('check');
+    checkBtn.hidden = !canCheck;
+    callBtn.hidden = canCheck;
+    checkBtn.disabled = !canCheck;
+    callBtn.disabled = !avail.has('call') || lastCallAmt <= 0.0001;
+    foldBtn.disabled = canCheck || !avail.has('fold');
     raiseBtn.disabled = !avail.has('raise');
+    raiseControls.classList.toggle('off', !avail.has('raise'));
 
-    updateEmoteCooldownUI(players[0] || null, serverNowMs);
+    // hero extras
+    const showing = !!hero?.showingHand;
+    showHandBtn.disabled = !handRunning || showing;
+    hideHandBtn.disabled = !handRunning || !showing;
+    const bankMs = Number(hero?.timeBankUnixMs) || 0;
+    timebankDisplayEl.textContent = handRunning && bankMs > 0 ? `Time bank ${(bankMs / 1000).toFixed(0)}s` : '';
+    updateEmoteCooldownUI(hero, serverNowMs);
+
+    if (hero?.sittingOut) setMode('away');
+    else if (hero?.inHand && !isShowdown && myStack > 0) setMode('playing');
+    else setMode('waiting');
   }
 
-  function renderBets(players, angles){
-    betsLayer.innerHTML='';
-    players.forEach((p,i)=>{
-      const bet=Number(p.currentBet ?? p.CurrentBet ?? 0);
-      if(!Number.isFinite(bet) || bet<=0) return;
-      const pos=ellipseXY(angles[i], BET_RX, BET_RY);
-      const wrap=document.createElement('div'); wrap.className='bet-chip'; wrap.style.left=pos.x+'%'; wrap.style.top=pos.y+'%';
-      const img=document.createElement('img'); img.src='/static/chips/chips.png'; img.alt='bet';
-      const amt=document.createElement('div'); amt.className='amt'; amt.textContent=fmtMoney(bet);
-      wrap.appendChild(img); wrap.appendChild(amt); betsLayer.appendChild(wrap);
-    });
-  }
+  // ===== refresh every second =====
+  const pollState = (() => {
+    let timer = null;
+    let latest = 0; // only the newest refresh schedules the next one
 
-  function clampRaise(v){ return Math.max(currentRaiseMin, Math.min(currentRaiseMax, v)); }
-  // update the box, button label and slider together
-  function setRaise(amount){
-    raiseAmt.value = amount.toFixed(2);
-    raiseAmtLabel.textContent = amount.toFixed(2);
-    raiseSlider.value = amountToSlider(amount);
-  }
-  function chooseRaise(amount){ raiseChosen = true; setRaise(clampRaise(amount)); }
-  // while typing, update the label and slider but leave the text alone
-  function previewRaise(){
-    const amount = clampRaise(Number(raiseAmt.value) || 0);
-    raiseAmtLabel.textContent = amount.toFixed(2);
-    raiseSlider.value = amountToSlider(amount);
-  }
-  // when typing is finished, apply the limits and tidy the text
-  function commitRaise(){
-    // nothing picked (empty box, or a new street started while it had focus): use the minimum
-    if (raiseAmt.value === '' || !raiseChosen) { raiseChosen = false; setRaise(currentRaiseMin); }
-    else chooseRaise(Number(raiseAmt.value));
-  }
-
-  raiseSlider.addEventListener('input', () => chooseRaise(sliderToAmount(Number(raiseSlider.value)||0)));
-  raiseAmt.addEventListener('input', () => { raiseChosen = raiseAmt.value !== ''; previewRaise(); });
-  raiseAmt.addEventListener('change', commitRaise);
-  raiseAmt.addEventListener('blur', commitRaise);
-  raiseAmt.addEventListener('focus', () => raiseAmt.select()); // typing replaces the old amount
-  raiseAmt.addEventListener('keydown', (e) => { if (e.key === 'Enter') raiseAmt.blur(); });
-
-  // Spin buttons for raise amount
-  if (raiseUp && raiseDown) {
-    const STEP = 0.25; // BB increment
-    const current = () => Number(raiseAmt.value) || currentRaiseMin;
-
-    raiseUp.addEventListener('click', () => chooseRaise(current() + STEP));
-    raiseDown.addEventListener('click', () => chooseRaise(current() - STEP));
-  }
-
-  (async () => {
-    try {
-      const res = await api.state(roomSel.value);
-      if (res.ok) renderState(JSON.parse(await res.text()));
-    } catch {}
+    async function tick() {
+      const mine = ++latest;
+      const isStale = () => mine !== latest;
+      const room = currentTableId;
+      try {
+        if (!room) {
+          const ok = await loadTables();
+          if (isStale()) return;
+          if (ok) { renderPicker(); setStatus('live', 'ok'); }
+          return;
+        }
+        if (!currentTable()) {
+          const ok = await loadTables();
+          if (isStale() || !ok) return;
+          if (!currentTable()) { location.hash = ''; return; } // no such table
+          applyTable();
+        }
+        const res = await api.state(room);
+        if (res.status === 401) { location.href = '/login'; return; }
+        if (res.ok) {
+          const st = await res.json();
+          if (isStale()) return;
+          renderState(st);
+          setStatus('live', 'ok');
+        } else {
+          const text = (await res.text()).toLowerCase();
+          if (isStale()) return;
+          if (res.status === 400 && text.includes('player not in room')) await showLobby(room, isStale);
+          else setStatus('error', 'err');
+        }
+      } catch (e) {
+        console.error(e);
+        setStatus('offline', 'err');
+      } finally {
+        if (!isStale()) schedule(currentTableId ? 1000 : 2000);
+      }
+    }
+    function schedule(ms) {
+      clearTimeout(timer);
+      timer = document.hidden ? null : setTimeout(tick, ms);
+    }
+    return {
+      now: () => schedule(0),
+      soon: () => schedule(300),
+    };
   })();
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollState.now(); });
+  // reposition the seats straight away when the table changes size (rotation, window resize)
+  new ResizeObserver(() => pollState.now()).observe(tableEl);
+  openFromAddress();
+  pollState.now();
 });

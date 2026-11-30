@@ -68,19 +68,19 @@ func Test_AllInPreflop_SplitPot_withThreePlayers(t *testing.T) {
 	// P2 first (UTG after BB)
 	p2.pendingAction <- Action{PlayerID: "P2", Action: "call"} // equivalent to check at 0
 
-	time.Sleep(120 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond) // longer than the pause after each action
 	// P3 second (SB)
 	p3.pendingAction <- Action{PlayerID: "P3", Action: "call"} // check
 
-	time.Sleep(120 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond) // longer than the pause after each action
 	// P1 third (BB) — now shove to 1800 total
 	p1.pendingAction <- Action{PlayerID: "P1", Action: "raise", Amount: 1800}
 
-	time.Sleep(140 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond) // longer than the pause after each action
 	// Next around: P2 acts again — reraise to 4400 total (delta = 2600)
 	p2.pendingAction <- Action{PlayerID: "P2", Action: "raise", Amount: 2600}
 
-	time.Sleep(140 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond) // longer than the pause after each action
 	// P3 calls to match 4400
 	p3.pendingAction <- Action{PlayerID: "P3", Action: "call"}
 
@@ -89,7 +89,7 @@ func Test_AllInPreflop_SplitPot_withThreePlayers(t *testing.T) {
 
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatalf("hand.run did not finish in time")
 	}
 
@@ -155,7 +155,7 @@ func Test_AllInPreflop_splitPot_with2Players(t *testing.T) {
 
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatalf("hand.run did not finish in time")
 	}
 

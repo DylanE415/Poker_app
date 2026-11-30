@@ -2,7 +2,7 @@
 
 ## Folders
 - `dev/` - Go server source, tests, and the web files in `dev/static/`
-  - `login/`, `play/`, `ledger/` - one folder per page, each with its own `.html`, `.css` and `.js`
+  - `login/`, `signup/`, `play/`, `ledger/` - one folder per page, each with its own `.html`, `.css` and `.js`
   - `card_svgs/`, `chips/`, `sounds/`, `favicon.png`, `ledger.json` - shared files and data
 - `users/` - `users.json` plus a small tool that hashes passwords
 - `build/` - output of `build.py`. Don't edit it or run `go run` in it; it has no Go source for the server, and it is deleted on every build
@@ -39,6 +39,10 @@ Run one test by name:
 
 
 ## Register a new user
+Players can sign up themselves at `/signup` (the login page links to it). **Anyone who can reach the site can create an account.** Usernames are 3-16 letters, numbers, `_` or `-`. Each IP address gets 3 attempts, then waits 2 minutes.
+
+To add a user by hand instead:
+
     cd users
     go run .
 
@@ -66,7 +70,7 @@ Copy those three folders to the Pi. Then, on the Pi, from the folder that contai
 
 Start it from that folder, not from inside `server/`, because it looks for `static/` relative to where you start it. It listens on port 8080.
 
-**Warning:** the server saves the ledger to `static/ledger.json`. A new build contains your local copy from `dev/static/ledger.json`, so back up the Pi's file before copying over it. Copying `users/` also replaces the Pi's `users.json`.
+**Warning:** the server saves the ledger to `static/ledger.json`. A new build contains your local copy from `dev/static/ledger.json`, so back up the Pi's file before copying over it. **Don't copy `users/` over an existing install:** sign-ups are saved to the Pi's `users/users.json`, and replacing it deletes those accounts.
 
 Public access goes through Cloudflare.
 

@@ -3,19 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <title>Poker Sign Up</title>
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
   <link rel="icon" href="/static/favicon.png" type="image/png" />
   <link rel="stylesheet" href="/static/signup/signup.css" />
 </head>
 <body>
   <div class="card">
-    <h1>Sign Up</h1>
+    <h1>Create your account</h1>
     <div id="msg" class="msg" role="status" aria-live="polite"></div>
 
     <form id="f" novalidate>
       <label>
         Username
-        <input name="username" autocomplete="username" maxlength="16" required />
+        <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="16" required />
       </label>
       <label>
         Password

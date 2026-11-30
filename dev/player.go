@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"sync/atomic"
+	"time"
+)
 
 type Player struct {
 	ID            string  `json:"id"`
@@ -14,7 +17,8 @@ type Player struct {
 	currentBet    float64
 	potCommitment float64
 	folded        bool
-	buyIn         float64
+	savedStack    float64     // how much of the stack the ledger already accounts for (starts as the buy in)
+	leaving       atomic.Bool // asked to leave during a hand; removed when it finishes
 	nextEmoteAt   time.Time
 	emoteUntil    time.Time
 	emoteText     string
@@ -34,7 +38,7 @@ func newPlayer(id string, name string, stack float64) *Player {
 		currentBet:    0,
 		potCommitment: 0,
 		folded:        false,
-		buyIn:         stack,
+		savedStack:    stack,
 	}
 }
 
