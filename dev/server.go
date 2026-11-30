@@ -17,6 +17,10 @@ type Server struct {
 	room2           *Room
 	usersByUsername map[string]User // you already have this
 	usersByID       map[string]User
+	usersMu         sync.RWMutex // guards the two user maps
+	usersPath       string       // the users.json file that was loaded
+	signupMu        sync.Mutex
+	signupAttempts  map[string]signupState // ip address -> signup attempts
 	sessionsMu      sync.RWMutex
 	sessions        map[string]Session // sessionID -> session data
 	loginMu         sync.Mutex

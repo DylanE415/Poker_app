@@ -1,385 +1,3 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>Poker — Table</title>
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="icon" href="/static/favicon.png" type="image/png" />
-  <style>
-/* hide scrollbar in the action panel */
-.controls-right {
-  overflow-y: auto;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-.controls-right::-webkit-scrollbar { display: none; }
-
-@media (max-width: 780px) { .controls-right { padding-bottom: 1.25rem; } }
-
-:root { --bg:#0b1020; --panel:#121a33; --muted:#aab3cc; --accent:#4da3ff; --bad:#f25f5c; --good:#3ecf8e; }
-* { box-sizing: border-box; }
-body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: #e9efff; }
-header { position:relative; z-index:10; display:flex; align-items:center; justify-content:space-between; padding:1rem 1.25rem; border-bottom: 1px solid #1f2a4d; }
-.row { display:flex; gap:1rem; align-items:center; flex-wrap:wrap; }
-.card { background: var(--panel); border:1px solid #1f2a4d; border-radius:14px; padding:1rem; }
-label { font-size:.9rem; color: var(--muted); }
-select, input, button { font: inherit; padding:.55rem .7rem; border-radius:10px; border:1px solid #243158; background:#0e1530; color:#e9efff; }
-button { background:#13214a; cursor:pointer; border-color:#2b3b71; transition: filter .15s ease, opacity .15s ease, background .15s ease, box-shadow .15s ease, transform .12s ease; }
-button:hover { background:#182a5c; }
-button:active { transform: translateY(1px); }
-button[disabled] { opacity:.45; cursor:not-allowed; filter: grayscale(60%); }
-.pill { padding:.25rem .6rem; border-radius:999px; font-size:.8rem; border:1px solid #2b3b71; color:#cfe0ff; }
-.ok { color: var(--good); }
-.err { color: var(--bad); }
-.muted { color: var(--muted); }
-
-@keyframes pressFlash { 0%{box-shadow:0 0 0 0 rgba(77,163,255,0)}25%{box-shadow:0 0 0 3px rgba(77,163,255,.45)}100%{box-shadow:0 0 0 0 rgba(77,163,255,0)} }
-.pulse { animation: pressFlash 160ms ease; }
-
-.layout { display:grid; grid-template-rows: auto auto 1fr auto; gap: 1rem; padding: 1rem; }
-.control-rail { position:relative; z-index:10; display:flex; gap:1rem; flex-wrap: wrap; align-items: center; background: var(--panel); border-radius: 14px; padding: 0.75rem 1rem; border: 1px solid #1f2a4d; }
-
-.table-wrap { position: relative; width: min(1100px, 94vw); height: min(680px, 72vh); margin: 0 auto; z-index:1; }
-.felt { position: absolute; inset: 0; margin: auto; background: radial-gradient(ellipse at center, #0f3b1e 0%, #0b2816 55%, #081b10 100%); border: 10px solid #3a240f; border-radius: 999px; box-shadow: 0 20px 60px rgba(0,0,0,.35) inset, 0 8px 40px rgba(0,0,0,.35); pointer-events:none; }
-.board { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); display:flex; gap:.45rem; align-items:center; padding:.55rem .75rem; border-radius:12px; background: rgba(0,0,0,.25); border:1px solid #1f2a4d; z-index: 3; pointer-events:none; }
-
-.seat {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  width: 150px; max-width: 36vw;
-  display:flex; flex-direction:column; align-items:center; gap:.22rem;
-  padding:.35rem .5rem; border-radius:12px;
-  background: rgba(10,20,40,.55); border:1px solid #223062;
-  box-shadow: 0 4px 16px rgba(0,0,0,.25);
-  text-align:center; z-index: 2; pointer-events:none;
-}
-.seat .chips { font-weight:600; font-size:.88rem; display:flex; gap:.35rem; align-items:center; justify-content:center; }
-.seat .chips img { width:15px; height:15px; display:block; }
-.seat.hero { z-index: 2; }
-.acting { outline: 2px solid var(--accent); box-shadow: 0 0 0 4px rgba(77,163,255,.25); }
-.sittingout, .folded { opacity:.6; }
-
-.sb-indicator {
-  display:inline-block; background:#3a2a0f; color:#ffcc00;
-  font-size:.7rem; padding:0 0.25rem; border-radius:4px; margin-left:.26rem; font-weight:bold;
-}
-.bb-indicator {
-  display:inline-block; background:#3a2a0f; color:#ffcc00;
-  font-size:.7rem; padding:0 0.25rem; border-radius:4px; margin-left:.26rem; font-weight:bold;
-}
-.dealer-indicator {
-  display:inline-block; background:#3a2a0f; color:#e8e1c8;
-  font-size:.7rem; padding:0 0.25rem; border-radius:4px; margin-left:.26rem; font-weight:bold;
-}
-
-/* hole cards spacing */
-.seat-holes {
-  position: relative;
-  width: 80px;
-  height: 52px;
-  margin-top: 0.08rem;
-}
-.seat-holes img {
-  position: absolute;
-  width: 36px; height: 50px;
-  object-fit: cover;
-  border-radius: 5px;
-  border: 1px solid rgba(255,255,255,.08);
-  box-shadow: 0 2px 10px rgba(0,0,0,.45);
-}
-.seat-holes img:nth-child(1) { left: 0px;  top: 0px; }
-.seat-holes img:nth-child(2) { left: 28px; top: 2px; }
-
-/* timers */
-.act-timer-seat {
-  display:inline-flex; align-items:center; gap:.28rem;
-  border:1px solid #2b3b71; border-radius:999px; padding:.02rem .3rem; font-weight:600;
-  background: rgba(10,20,40,.55); margin-left:.28rem; font-size:.72rem;
-}
-.act-timer-seat .tval { min-width: 3.5ch; text-align:right; }
-.timer-ok  { color: var(--good); border-color: rgba(62,207,142,.6); }
-.timer-warn{ color: #ffd166;  border-color: rgba(255,209,102,.6); }
-.timer-bad { color: var(--bad);  border-color: rgba(242,95,92,.7); }
-.act-timer-seat.tb-timer { margin-left: .24rem; }
-
-/* bets overlay */
-#betsLayer { position:absolute; inset:0; pointer-events:none; z-index: 4; }
-.bet-chip { position:absolute; transform: translate(-50%, -50%); display:flex; flex-direction:column; align-items:center; gap:.15rem; filter: drop-shadow(0 4px 12px rgba(0,0,0,.45)); }
-.bet-chip img { width:22px; height:22px; display:block; }
-.bet-chip .amt { font-size:.8rem; font-weight:600; color:#e5f0ff; background: rgba(10,20,40,.55); border:1px solid #223062; border-radius:8px; padding:.1rem .32rem; }
-
-.cardimg { width:80px; height:115px; object-fit: contain; background:#0a1433; border:1px solid #2b3b71; border-radius:8px; }
-@media (max-width:520px){ .cardimg{ width:50px; height:84px; } }
-
-.hud { position:absolute; left:50%; top: 27%; transform: translateX(-50%); display:flex; gap:1rem; align-items:center; justify-content:center; background: rgba(10,20,40,.55); border:1px solid #223062; border-radius:999px; padding:.45rem .8rem; font-size:.95rem; z-index: 3; pointer-events:none; }
-.hud .chip { width:18px; height:18px; vertical-align:middle; margin-right:.25rem; }
-
-.actionmsg {
-  position:absolute; left:50%; top: 60%; transform: translateX(-50%);
-  background: rgba(18, 27, 58, .72); border:1px solid #2b3b71; color:#e9efff;
-  border-radius: 12px; padding:.5rem .8rem; font-weight:600;
-  box-shadow: 0 6px 22px rgba(0,0,0,.35); z-index: 3; max-width:92%;
-  text-align:center; display:none; pointer-events:none;
-}
-.showdown {
-  position:absolute; left:50%; top: 20%; transform: translateX(-50%);
-  background: rgba(20, 34, 70, .75); border:1px solid #315; color:#e9efff;
-  border-radius: 10px; padding: .45rem .7rem; font-weight: 600; text-align: center;
-  box-shadow: 0 6px 22px rgba(0,0,0,.35); max-width: 92%; z-index: 2; pointer-events:none;
-}
-
-.showdown-list {
-  position:absolute; left:50%; top: calc(43% + 86px); transform: translateX(-50%);
-  display:flex; gap:.8rem; flex-wrap:wrap; justify-content:center;
-  background: rgba(10,20,40,.55); border:1px solid #223062; border-radius:12px;
-  padding:.5rem .7rem; max-width: 92%; z-index: 2; pointer-events:none;
-}
-.showdown-list .entry { display:flex; align-items:center; gap:.45rem; }
-.showdown-list .who { font-size:.9rem; color:#cfe0ff; margin-right:.15rem; }
-.showdown-list .cards { display:flex; gap:.35rem; }
-
-/* right column */
-.myhand {
-  position: relative;
-  width: min(580px, 70vw);
-  margin: 0.25rem auto 0;
-  z-index:10;
-  display:grid;
-  grid-template-columns: 190px 1fr 320px; /* emote | cards | controls */
-  gap:.8rem;
-  align-items:start;
-}
-.myhand .cards {
-  display:flex; gap:.45rem; justify-content:flex-start;
-  margin-left: 12px;
-}
-
-/* emote panel */
-.emote-panel {
-  position: relative;
-  display:flex;
-  flex-direction:column;
-  gap:.4rem;
-  align-items:flex-start;
-  justify-content:flex-start;
-  margin-left: -8px;
-}
-#emoteBtn { min-width: 140px; }
-
-.emote-menu {
-  position: absolute;
-  top: 44px;
-  left: 0;
-  background: rgba(12,20,44,.98);
-  border:1px solid #2b3b71;
-  border-radius: 10px;
-  padding: .35rem;
-  box-shadow: 0 10px 24px rgba(0,0,0,.45);
-  display: none;
-  min-width: 160px;
-  z-index: 50;
-}
-.emote-menu.open { display:block; }
-.emote-item {
-  display:block;
-  width:100%;
-  text-align:left;
-  padding:.45rem .6rem;
-  border-radius:8px;
-  border:1px solid transparent;
-  background: transparent;
-  cursor: pointer;
-}
-.emote-item:hover,
-.emote-item:focus { background:#182a5c; border-color:#2b3b71; outline: none; }
-.emote-item[disabled] { opacity:.5; cursor:not-allowed; }
-
-#emoteCooldown { font-size: 1rem; color: var(--muted); font-weight: 600;}
-.timebank-display {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.controls-right {
-  background: rgba(10,20,40,.55); border:1px solid #223062; border-radius:12px;
-  padding:.45rem .55rem; display:flex; flex-direction:column; gap:.4rem;
-  font-size: .92rem;
-}
-.sliderRow { display:flex; align-items:center; gap:.6rem; }
-.sliderRow input[type="range"] { flex:1; }
-
-.amountBoxWrap { display:flex; gap:0.35rem; align-items:center; }
-
-input.amountBox[type="number"]::-webkit-outer-spin-button,
-input.amountBox[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-input.amountBox[type="number"] { -moz-appearance: textfield; }
-
-.amountBox { width:5.2rem; text-align:center; }
-.spinnerButtons { display:flex; flex-direction:column; gap:0.35rem; }
-.spinBtn {
-  width:1.8rem; height:1.6rem; display:flex; align-items:center; justify-content:center;
-  font-size:0.7rem; background:#182a5c; border:1px solid #2b3b71; border-radius:6px; line-height:1; cursor:pointer; user-select:none;
-}
-
-.btnRow { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:.6rem; }
-.btnRow.single { grid-template-columns: 1fr; }
-.btnBig { padding: .75rem .6rem; font-weight: 700; font-size: 1.05rem; }
-.btnFold { background:#7d2b2b; border-color:#9a3b3b; }
-.btnCall { background:#184d2f; border-color:#256845; }
-.btnRaise { background:#60451f; border-color:#7a3b3b; }
-
-.server-message { min-height: 1.4rem; margin: 0.4rem 0; padding: 0.25rem 0.5rem; border-radius: 8px; font-size: 0.9rem; display: none; }
-.server-message.show { display: block; }
-.server-message.ok { background: rgba(62, 207, 142, 0.2); border: 1px solid var(--good); color: var(--good); }
-.server-message.err { background: rgba(242, 95, 92, 0.2); border: 1px solid var(--bad); color: var(--bad); }
-
-.queued { font-size:.9rem; color: var(--muted); margin-left:.25rem; }
-
-@media (max-width: 900px) {
-  .myhand { grid-template-columns: 100px 1fr 280px; }
-  .emote-panel { margin-left: -6px; }
-  .myhand .cards { margin-left: 10px; }
-}
-
-/* Emote bubble */
-.emote-bubble {
-  position: absolute;
-  font-size: 1.1rem;
-  line-height: 1.15;
-  top: -10px;
-  left: 100%;
-  padding: .28rem .48rem;
-  transform: translate(-12%, -100%);
-  background: rgba(18, 27, 58, .92);
-  border: 1px solid #2b3b71;
-  color: #e9efff;
-  border-radius: 14px;
-  font-weight: 700;
-  white-space: nowrap;
-  box-shadow: 0 8px 22px rgba(0,0,0,.35);
-  pointer-events: none;
-  opacity: 0;
-  animation: emotePop .16s ease-out forwards;
-}
-.emote-bubble::after {
-  content: "";
-  position: absolute;
-  left: 14px;
-  bottom: -6px;
-  border: 6px solid transparent;
-  border-top-color: #2b3b71;
-  filter: drop-shadow(0 2px 2px rgba(0,0,0,.35));
-}
-@keyframes emotePop {
-  from { transform: translate(-12%, -120%) scale(.96); opacity: 0; }
-  to   { transform: translate(-12%, -100%)  scale(1);   opacity: 1; }
-}
-.emote-bubble.sticky { animation: none; opacity: 1; }
-  </style>
-</head>
-<body>
-  <header>
-    <div class="row">
-      <strong>Poker Table</strong>
-      <span id="status" class="pill muted">disconnected</span>
-    </div>
-    <div class="row">
-      <span id="who" class="muted"></span>
-      <button id="logoutBtn" title="Log out">Log out</button>
-    </div>
-  </header>
-
-  <main class="layout">
-    <section class="control-rail">
-      <div class="control-item">
-        <span class="control-label">Room</span>
-        <select id="room" class="control-input">
-          <option value="1">0.25/0.50 NL Hold'em</option>
-        </select>
-      </div>
-      <div class="control-item">
-        <span class="control-label">Buy In(20-50)</span>
-        <input id="stack" type="number" step="1" min="0" value="40" class="control-input" />
-      </div>
-      <div class="control-actions">
-        <button id="joinBtn" type="button">Join</button>
-        <button id="leaveBtn" type="button">Leave</button>
-        <button id="sitInBtn" type="button" title="Sit in">Sit In</button>
-        <button id="sitOutBtn" type="button" title="Sit out">Sit Out</button>
-        <button id="ledgerBtn" type="button" title="View ledger">Ledger</button>
-      </div>
-    </section>
-
-    <section class="table-wrap">
-      <div class="felt" aria-hidden="true"></div>
-
-      <div id="showdownBanner" class="showdown" style="display:none"></div>
-      <div id="actionMsg" class="actionmsg" style="display:none"></div>
-      <div id="showdownList" class="showdown-list" style="display:none"></div>
-
-      <div class="hud">
-        <div>• <img class="chip" src="/static/chips/chips.png" alt="" /> Pot: <span id="pot">—</span></div>
-      </div>
-
-      <div id="board" class="board"></div>
-      <div id="seatsLayer"></div>
-      <div id="betsLayer"></div>
-
-      <audio id="chipSound"  src="/static/sounds/poker_chip_drop.mp3" preload="auto"></audio>
-      <audio id="checkSound" src="/static/sounds/check.mp3" preload="auto"></audio>
-      <audio id="audio67"    src="/static/sounds/67.mp3" preload="auto"></audio>
-      <audio id="dealSound"  src="/static/sounds/deal_card.mp3" preload="auto"></audio>
-    </section>
-
-    <section class="myhand">
-      <!-- Emote + show-hand column (left of hole cards) -->
-      <div class="emote-panel">
-        <button id="emoteBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Send an emote">Emote</button>
-        <div id="emoteMenu" class="emote-menu" role="menu" aria-label="Emotes"></div>
-        <div id="emoteCooldown" class="emote-cooldown" aria-live="polite"></div>
-        <div id="timebankDisplay" class="timebank-display"></div>
-        <div style="display:flex; gap:.4rem; margin-top:.15rem;">
-          <button id="showHandBtn" type="button" title="Show your hand to the table">Show Hand</button>
-          <button id="hideHandBtn" type="button" title="Hide your hand from the table">Hide Hand</button>
-        </div>
-      </div>
-
-      <div class="cards" id="myHand"></div>
-
-      <div class="controls-right">
-        <div class="sliderRow">
-          <input id="raiseSlider" type="range" min="0" max="100" step="1" value="0" />
-          <div class="amountBoxWrap">
-            <input id="raiseAmt" class="amountBox" type="number" step="0.25" min="0" value="0" />
-            <div class="spinnerButtons">
-              <button type="button" id="raiseUp" class="spinBtn">▲</button>
-              <button type="button" id="raiseDown" class="spinBtn">▼</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="btnRow">
-          <button id="foldBtn" type="button" class="btnFold">Fold</button>
-          <button id="callBtn" type="button" class="btnCall">Call <span id="callAmt">0.00</span></button>
-          <button id="raiseBtn" type="button" class="btnRaise">Raise to <span id="raiseAmtLabel">0.00</span></button>
-        </div>
-
-        <div class="btnRow single">
-          <button id="checkBtn" type="button" class="btnBig">Check</button>
-        </div>
-
-        <div class="btnRow">
-          <button id="clearBtn" type="button" title="Clear your queued action">Clear</button>
-          <span id="queuedLabel" class="queued" style="align-self:center;">Queued: <strong id="queuedValue">—</strong></span>
-        </div>
-
-        <div id="serverMsg" class="server-message"></div>
-      </div>
-    </section>
-  </main>
-
-<script>
 document.addEventListener('DOMContentLoaded', () => {
   const $ = (id) => document.getElementById(id);
   const statusEl = $('status'), whoEl = $('who');
@@ -396,6 +14,10 @@ document.addEventListener('DOMContentLoaded', () => {
   let lastMinRaiseAdd    = 0;
   let lastHeroWas67 = false;
   let lastBoardLen = 0;
+
+  // the raise amount the player picked, kept until the street or hand changes
+  let raiseChosen = false;
+  let lastRaiseHandKey = '';
 
   let currentRaiseMin = 0;
   let currentRaiseMax = 100;
@@ -482,6 +104,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       return await doFetch(`/showHand?${params.toString()}`, { method:'POST' });
     },
+    async players(room) { return await doFetch(`/players?room=${encodeURIComponent(room)}`, { method:'GET' }); },
     async logout(){ location.href='/login'; }
   };
 
@@ -498,6 +121,8 @@ document.addEventListener('DOMContentLoaded', () => {
         timebankDisplayEl = $('timebankDisplay'),
         showHandBtn = $('showHandBtn'), hideHandBtn = $('hideHandBtn');
   const queuedLabel = $('queuedLabel'), queuedValue = $('queuedValue');
+  const rosterEl = $('roster');
+  roomSel.addEventListener('change', () => pollState.now());
 
   $('logoutBtn').addEventListener('click', api.logout);
   function pulse(el){ if(!el) return; el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); setTimeout(()=>el.classList.remove('pulse'), 180); }
@@ -882,9 +507,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!res.ok) {
           const txt = (await res.text()).trim().toLowerCase();
           if (res.status === 400 && txt.includes('player not in room')) {
-            renderState(null);
-            showMsg('You are not in the room', 'err');
-            statusEl.textContent='not in room'; statusEl.className='pill err';
+            await showLobby(room);
           } else if (res.status === 401) {
             location.href='/login'; return;
           } else {
@@ -908,6 +531,42 @@ document.addEventListener('DOMContentLoaded', () => {
     return { start, stop, now, soon };
   })();
 
+  // who is at the table, shown whether or not you have joined
+  function renderRoster(players){
+    const names = players.map(p => p.name + (p.sittingOut ? ' (sitting out)' : ''));
+    rosterEl.textContent = `At this table (${names.length}/9): ${names.join(', ') || 'nobody yet'}`;
+  }
+
+  // the table as seen before joining: names and stacks only, no cards
+  async function showLobby(room){
+    const res = await api.players(room);
+    if (res.status === 401) { location.href='/login'; return; }
+    if (!res.ok) { statusEl.textContent='error'; statusEl.className='pill err'; return; }
+    const data = await res.json();
+    const players = Array.isArray(data.players) ? data.players : [];
+
+    renderState(null);
+    renderRoster(players);
+    players.forEach((p, i) => {
+      const pos = ellipseXY(heroPolar() + i * 2 * Math.PI / players.length, SEAT_RX, SEAT_RY);
+      const seat = document.createElement('div');
+      seat.className = 'seat' + (p.sittingOut ? ' sittingout' : '');
+      seat.style.left = pos.x + '%'; seat.style.top = pos.y + '%';
+
+      const name = document.createElement('strong'); name.textContent = p.name;
+      const chips = document.createElement('div'); chips.className = 'chips';
+      const chipImg = document.createElement('img'); chipImg.src = '/static/chips/chips.png'; chipImg.alt = '';
+      const stack = document.createElement('span'); stack.textContent = fmtMoney(p.stack);
+      chips.appendChild(chipImg); chips.appendChild(stack);
+      seat.appendChild(name); seat.appendChild(chips);
+      seatsLayer.appendChild(seat);
+    });
+
+    // nothing to act on until you join
+    [foldBtn, checkBtn, callBtn, raiseBtn, showHandBtn, hideHandBtn].forEach(b => b.disabled = true);
+    statusEl.textContent='not joined'; statusEl.className='pill';
+  }
+
   let prevActionMessage = '';
 
   function renderState(st){
@@ -917,8 +576,8 @@ document.addEventListener('DOMContentLoaded', () => {
       boardEl.innerHTML=''; seatsLayer.innerHTML=''; betsLayer.innerHTML=''; myHandEl.innerHTML='';
       showdownBanner.style.display='none'; showdownList.style.display='none'; showdownList.innerHTML='';
       actionMsgEl.style.display='none';
-      serverMsgEl.className = 'server-message';
       lastHeroWas67 = false;
+      raiseChosen = false;
       lastBoardLen = 0;
       if (timebankDisplayEl) timebankDisplayEl.textContent = '';
       updateEmoteCooldownUI(null, Date.now());
@@ -954,6 +613,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const rawPlayers = Array.isArray(st.players || st.Players)
       ? (st.players || st.Players).slice()
       : [];
+    renderRoster(rawPlayers);
 
     // HERO SEAT DETECTION
     const heroIdFromState = st.heroID || st.heroId || st.HeroID || null;
@@ -1263,25 +923,25 @@ document.addEventListener('DOMContentLoaded', () => {
     currentRaiseMin = sliderMin;
     currentRaiseMax = sliderMax;
 
-    const ctx = [
-      String(street||'').toLowerCase(),
-      Number(tableBet||0).toFixed(2),
-      Number(myBet||0).toFixed(2),
-      Number(minAdd||0).toFixed(2),
-      String(actorName||'')
-    ].join('|');
+    // a new street or hand starts over at the minimum raise
+    const handKey = `${street}|${sbName}`;
+    if (handKey !== lastRaiseHandKey) raiseChosen = false;
+    lastRaiseHandKey = handKey;
 
-    const currentInputVal = Number(raiseAmt.value || NaN);
-    const outOfBounds = !Number.isFinite(currentInputVal) ||
-                        currentInputVal < sliderMin - 1e-9 ||
-                        currentInputVal > sliderMax + 1e-9;
-
-    if (ctx !== window._lastSliderCtx || outOfBounds) {
-      raiseAmt.value = sliderMin.toFixed(2);
-      raiseAmtLabel.textContent = sliderMin.toFixed(2);
-      raiseSlider.value = amountToSlider(sliderMin);
+    if (document.activeElement === raiseAmt) {
+      // never rewrite the box while the player is typing in it
+      previewRaise();
+    } else {
+      const picked = Number(raiseAmt.value || NaN);
+      const stillLegal = picked >= sliderMin - 1e-9 && picked <= sliderMax + 1e-9;
+      // if the picked amount is no longer legal, go back to the minimum, never to all-in
+      if (!raiseChosen || !stillLegal) {
+        raiseChosen = false;
+        setRaise(sliderMin);
+      } else {
+        setRaise(picked); // the slider range may have moved
+      }
     }
-    window._lastSliderCtx = ctx;
 
     if (avail.has('check')) { foldBtn.disabled = true; } else { foldBtn.disabled = false; }
     checkBtn.disabled = !avail.has('check');
@@ -1304,45 +964,41 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function syncFromSlider(){
-    const sliderVal = Number(raiseSlider.value)||0;
-    const amt = sliderToAmount(sliderVal);
-    raiseAmt.value = amt.toFixed(2);
-    raiseAmtLabel.textContent = amt.toFixed(2);
+  function clampRaise(v){ return Math.max(currentRaiseMin, Math.min(currentRaiseMax, v)); }
+  // update the box, button label and slider together
+  function setRaise(amount){
+    raiseAmt.value = amount.toFixed(2);
+    raiseAmtLabel.textContent = amount.toFixed(2);
+    raiseSlider.value = amountToSlider(amount);
   }
-  function syncFromBox(){
-    const v=Number(raiseAmt.value)||0;
-    const clamped = Math.max(currentRaiseMin, Math.min(currentRaiseMax, v));
-    raiseAmt.value = clamped.toFixed(2);
-    raiseAmtLabel.textContent = clamped.toFixed(2);
-    raiseSlider.value = amountToSlider(clamped);
+  function chooseRaise(amount){ raiseChosen = true; setRaise(clampRaise(amount)); }
+  // while typing, update the label and slider but leave the text alone
+  function previewRaise(){
+    const amount = clampRaise(Number(raiseAmt.value) || 0);
+    raiseAmtLabel.textContent = amount.toFixed(2);
+    raiseSlider.value = amountToSlider(amount);
   }
-  raiseSlider.addEventListener('input', syncFromSlider);
-  raiseAmt.addEventListener('input',    syncFromBox);
+  // when typing is finished, apply the limits and tidy the text
+  function commitRaise(){
+    // nothing picked (empty box, or a new street started while it had focus): use the minimum
+    if (raiseAmt.value === '' || !raiseChosen) { raiseChosen = false; setRaise(currentRaiseMin); }
+    else chooseRaise(Number(raiseAmt.value));
+  }
+
+  raiseSlider.addEventListener('input', () => chooseRaise(sliderToAmount(Number(raiseSlider.value)||0)));
+  raiseAmt.addEventListener('input', () => { raiseChosen = raiseAmt.value !== ''; previewRaise(); });
+  raiseAmt.addEventListener('change', commitRaise);
+  raiseAmt.addEventListener('blur', commitRaise);
+  raiseAmt.addEventListener('focus', () => raiseAmt.select()); // typing replaces the old amount
+  raiseAmt.addEventListener('keydown', (e) => { if (e.key === 'Enter') raiseAmt.blur(); });
 
   // Spin buttons for raise amount
   if (raiseUp && raiseDown) {
     const STEP = 0.25; // BB increment
+    const current = () => Number(raiseAmt.value) || currentRaiseMin;
 
-    raiseUp.addEventListener('click', () => {
-      let val = Number(raiseAmt.value);
-      if (!Number.isFinite(val) || val < currentRaiseMin) val = currentRaiseMin;
-      val += STEP;
-      if (val > currentRaiseMax) val = currentRaiseMax;
-      raiseAmt.value = val.toFixed(2);
-      raiseAmtLabel.textContent = val.toFixed(2);
-      raiseSlider.value = amountToSlider(val);
-    });
-
-    raiseDown.addEventListener('click', () => {
-      let val = Number(raiseAmt.value);
-      if (!Number.isFinite(val) || val < currentRaiseMin) val = currentRaiseMin;
-      val -= STEP;
-      if (val < currentRaiseMin) val = currentRaiseMin;
-      raiseAmt.value = val.toFixed(2);
-      raiseAmtLabel.textContent = val.toFixed(2);
-      raiseSlider.value = amountToSlider(val);
-    });
+    raiseUp.addEventListener('click', () => chooseRaise(current() + STEP));
+    raiseDown.addEventListener('click', () => chooseRaise(current() - STEP));
   }
 
   (async () => {
@@ -1352,6 +1008,3 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch {}
   })();
 });
-</script>
-</body>
-</html>

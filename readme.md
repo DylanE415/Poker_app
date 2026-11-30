@@ -1,83 +1,94 @@
-compile and run the server with:
-- cd server
-- go run -race . (use -race for testing to detect data races)
-- go to http://localhost:8080/login
+# Poker app
+
+## Folders
+- `dev/` - Go server source, tests, and the web files in `dev/static/`
+  - `login/`, `play/`, `ledger/` - one folder per page, each with its own `.html`, `.css` and `.js`
+  - `card_svgs/`, `chips/`, `sounds/`, `favicon.png`, `ledger.json` - shared files and data
+- `users/` - `users.json` plus a small tool that hashes passwords
+- `build/` - output of `build.py`. Don't edit it or run `go run` in it; it has no Go source for the server, and it is deleted on every build
 
 
-to run _test.go files run 
-cd server
-go test -v 
+## Run locally
+From the project root:
 
-test besthand logic: go test -v -run TestGetPlayerBestHand_AllTypes
+    cd dev
+    go run .
 
+Then go to http://localhost:8080/login. Stop the server with Ctrl+C.
 
-to register a new user
-- cd users
-- go run 
-- copy the hash and put it into the users.json file
+### Race detection (optional)
 
+    go run -race .
 
-- to make a new build folder run build.py(builds a binary for linux x86):
-build/
-  server/server   # linux go binary
-  static/...
-  users/...
+`-race` needs a C compiler. Without one on Windows you get `-race requires cgo`. To set it up:
+1. Install MSYS2: `winget install MSYS2.MSYS2`
+2. In the **MSYS2 UCRT64** terminal: `pacman -S mingw-w64-ucrt-x86_64-gcc`
+3. Add `C:\msys64\ucrt64\bin` to your Windows PATH
+4. Open a new terminal (restart VS Code if you use its terminal) and check `gcc --version`
 
-- then run chmod +x build/server/server BEFORE BUILDING DOCKER IMAGE
-
+If `go env CGO_ENABLED` still shows `0`, run `$env:CGO_ENABLED=1` in that PowerShell window.
 
 
-# to auto deploy onto your ec2 instance:
-    docker image inspect poker:latest >/dev/null 2>&1 && docker rmi poker:latest; docker buildx build --platform linux/amd64 -t poker:latest .
+## Tests
+    cd dev
+    go test -v .
+
+Run one test by name:
+
+    go test -v -run TestCompare_TwoPlayers_KickersAndEdges .
 
 
-# ssh into your ec2 to install and run docker:
-    ssh -i ~/.ssh/poker_key.pem ec2-user@54.183.19.220
-    sudo dnf install -y docker 
-    sudo systemctl start docker
-    sudo systemctl enable docker
+## Register a new user
+    cd users
+    go run .
 
-# Load image into ec2
-docker save poker:latest | bzip2 | \
-  ssh -i ~/.ssh/poker_key.pem ec2-user@54.183.19.220 \
-  'sudo docker rmi -f poker:latest 2>/dev/null || true && bunzip2 | sudo docker load'
+Type a password and press Enter. Blank passwords are rejected, both here and at login. Copy the hash into a new entry in `users/users.json`. Each entry needs a unique `id` and `username`, plus `password_hash`.
+
+Restart the server to load the new user.
 
 
-# run image
-ssh -i ~/.ssh/poker_key.pem ec2-user@54.183.19.220 \
-  'sudo docker rm -f poker 2>/dev/null || true && sudo docker run -d --name poker --restart=always -p 80:8080 poker:latest'
+## Build for the Raspberry Pi
+From the project root:
+
+    python build.py
+
+This deletes and recreates `build/`, with a Linux **arm64** server binary:
+
+    build/
+      server/server   # linux arm64 binary (won't run on Windows)
+      static/         # copied from dev/static
+      users/          # copied from users
+
+Copy those three folders to the Pi. Then, on the Pi, from the folder that contains them:
+
+    chmod +x server/server
+    ./server/server
+
+Start it from that folder, not from inside `server/`, because it looks for `static/` relative to where you start it. It listens on port 8080.
+
+**Warning:** the server saves the ledger to `static/ledger.json`. A new build contains your local copy from `dev/static/ledger.json`, so back up the Pi's file before copying over it. Copying `users/` also replaces the Pi's `users.json`.
+
+Public access goes through Cloudflare.
 
 
-# See if it is working 
+## Pi firewall and fail2ban
+    sudo apt install fail2ban
+    sudo apt install ufw      # uncomplicated firewall
+    sudo ufw allow 22         # ssh
+    sudo ufw allow 80         # app traffic
+    sudo ufw enable
 
-ssh -i ~/.ssh/poker_key.pem ec2-user@54.183.19.220
-sudo docker ps
+- The app listens on 8080, not 80. Which ports need to be open depends on how Cloudflare connects to the Pi.
+- Installing fail2ban doesn't by itself block people guessing app passwords. That needs a filter that reads the app's login failures. The app has its own lockout: 5 failures locks that IP address for 2 minutes.
 
 
-
-
-
-
-*important notes*
+## Important notes
 - card ranks are 2-14
 - suits are "H", "C", "S", "D"
 
 
-credits for card graphics go to:
-
+## Credits for card graphics
 Vector Playing Cards 3.2
 https://totalnonsense.com/open-source-vector-playing-cards/
 Copyright 2011,2021 – Chris Aguilar – conjurenation@gmail.com
 Licensed under: LGPL 3.0 - https://www.gnu.org/licenses/lgpl-3.0.html
-
-
-
-
-For hosting on pi: 
-  - sudo apt install fail2ban # blocks ip addresses that guess password too many times
-  - sudo apt install ufw #uncomiplicated firewall to close all ports besides 80(traffic to app) and 22(ssh)
-  - sudo ufw allow 22
-  - sudo ufw allow 80
-  - sudo ufw enable
-
-

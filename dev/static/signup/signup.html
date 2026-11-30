@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Poker Sign Up</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="/static/favicon.png" type="image/png" />
+  <link rel="stylesheet" href="/static/signup/signup.css" />
+</head>
+<body>
+  <div class="card">
+    <h1>Sign Up</h1>
+    <div id="msg" class="msg" role="status" aria-live="polite"></div>
+
+    <form id="f" novalidate>
+      <label>
+        Username
+        <input name="username" autocomplete="username" maxlength="16" required />
+      </label>
+      <label>
+        Password
+        <input name="password" type="password" autocomplete="new-password" required />
+      </label>
+      <label>
+        Confirm password
+        <input name="confirm" type="password" autocomplete="new-password" required />
+      </label>
+      <button id="submit" type="submit">Create account</button>
+    </form>
+
+    <div class="switch">
+      <span>Already have an account?</span>
+      <a class="switch-btn" href="/login">Sign in</a>
+    </div>
+  </div>
+
+  <script src="/static/signup/signup.js"></script>
+</body>
+</html>

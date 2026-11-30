@@ -437,6 +437,13 @@ func (r *Room) run() {
 				}
 				safeReply(cmd.reply, nil)
 				player.ShowCards = false
+			case "getPlayers":
+				// public info only: no cards
+				public := make([]playerState, len(r.players))
+				for i, pl := range r.players {
+					public[i] = playerState{ID: pl.ID, Name: pl.Name, Stack: pl.Stack, SittingOut: pl.sittingOut}
+				}
+				sendStateReply(cmd.stateReply, roomState{Players: public})
 			case "getState":
 				//send state to client
 				p := getPlayerFromID(cmd.PlayerID, r.players)

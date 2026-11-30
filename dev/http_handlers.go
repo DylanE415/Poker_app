@@ -52,9 +52,21 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uname := strings.ToLower(strings.TrimSpace(req.Username))
-	u, ok := s.usersByUsername[uname]
-	if !ok || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
+	// never allow a blank password, even if a stored hash would match it
+	if strings.TrimSpace(req.Password) == "" {
+		s.recordLoginFail(ip)
+		http.Error(w, "password is required", http.StatusBadRequest)
+		return
+	}
+
+	u, ok := s.lookupUserByName(req.Username)
+	// a separate status for unknown users lets the login page point them to sign up
+	if !ok {
+		s.recordLoginFail(ip)
+		http.Error(w, "no account with that username", http.StatusNotFound)
+		return
+	}
+	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
 		s.recordLoginFail(ip)
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
@@ -117,7 +129,7 @@ func (s *Server) joinHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// user lookup
-	u, ok := s.usersByID[uid]
+	u, ok := s.lookupUserByID(uid)
 	if !ok {
 		http.Error(w, "no such user", http.StatusBadRequest)
 		return
@@ -169,7 +181,7 @@ func (s *Server) leaveHandler(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// user lookup
-	u, ok := s.usersByID[uid]
+	u, ok := s.lookupUserByID(uid)
 	if !ok {
 		http.Error(w, "no such user", http.StatusBadRequest)
 		return
@@ -201,12 +213,13 @@ func (s *Server) leaveHandler(w http.ResponseWriter, req *http.Request) {
 // /////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // /////////////////////////////////////////////////////////////////////////////////////////////////////////////
 type PlayersResponse struct {
-	Count   int       `json:"count"`
-	Players []*Player `json:"players"`
-	Room    int       `json:"room"`
+	Count   int           `json:"count"`
+	Players []playerState `json:"players"`
+	Room    int           `json:"room"`
 }
 
 // a request would have the form http://localhost:8080/players?room=1
+// anyone logged in can call this, even if not seated, so it must never include cards
 func (s *Server) playersHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "use GET", http.StatusMethodNotAllowed)
@@ -226,17 +239,21 @@ func (s *Server) playersHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	room := s.getRoom(fmt.Sprint(roomID))
 
-	rm := s.getRoom(r.URL.Query().Get("room"))
+	// ask the room goroutine, since it owns the player list
+	stateReply := make(chan roomState, 1)
+	room.commandChan <- Command{Kind: "getPlayers", stateReply: stateReply}
 
-	resp := PlayersResponse{
-		Count:   len(rm.players),
-		Players: rm.players,
-		Room:    roomID,
+	select {
+	case state := <-stateReply:
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(PlayersResponse{Count: len(state.Players), Players: state.Players, Room: roomID})
+	case <-time.After(2 * time.Second):
+		http.Error(w, "timeout waiting for players", http.StatusGatewayTimeout)
+	case <-r.Context().Done():
+		http.Error(w, "request canceled", http.StatusGatewayTimeout)
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -264,7 +281,7 @@ func (s *Server) getStateHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// user lookup
-	u, ok := s.usersByID[uid]
+	u, ok := s.lookupUserByID(uid)
 	if !ok {
 		http.Error(w, "no such user", http.StatusBadRequest)
 		return
@@ -476,7 +493,7 @@ func (s *Server) sitInOrOutHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// user lookup
-	_, ok = s.usersByID[uid]
+	_, ok = s.lookupUserByID(uid)
 	if !ok {
 		http.Error(w, "no such user", http.StatusBadRequest)
 		return
@@ -539,7 +556,7 @@ func (s *Server) showHandHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// user lookup
-	_, ok = s.usersByID[uid]
+	_, ok = s.lookupUserByID(uid)
 	if !ok {
 		http.Error(w, "no such user", http.StatusBadRequest)
 		return
